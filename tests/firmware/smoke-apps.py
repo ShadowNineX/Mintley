@@ -15,7 +15,7 @@ import tempfile
 
 
 PREFIX = "MINTLEY APP "
-RUNNER = (Path(__file__).parent.parent / "run.sh").resolve()
+RUNNER = Path(__file__).resolve().parents[2] / "firmware" / "run.sh"
 BASE_IMAGE = RUNNER.parents[1] / "target" / "esp32s3" / "mintley.bin"
 
 

@@ -6,6 +6,7 @@ mod frame;
 mod input;
 mod launcher;
 #[cfg(test)]
+#[path = "../../../../tests/os/session.rs"]
 mod tests;
 
 use std::time::Duration;

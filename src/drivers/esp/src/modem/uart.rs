@@ -118,7 +118,7 @@ impl Port for Uart {
     fn read_exact(&mut self, mut bytes: &mut [u8]) -> Result<(), Error> {
         while !bytes.is_empty() {
             if self.cursor == self.length {
-                if Instant::now() >= self.deadline {
+                if crate::wifi::cancelling_join() || Instant::now() >= self.deadline {
                     return Err(Error::Timeout);
                 }
                 let mut available = 0;

@@ -191,7 +191,7 @@ async def check_settings(console, connected, disconnected, profile):
 
 @asynccontextmanager
 async def emulator(state, *args):
-    runner = (Path(__file__).parent.parent / "run.sh").resolve()
+    runner = Path(__file__).resolve().parents[2] / "firmware" / "run.sh"
     log_path = state.with_suffix(".log")
     with log_path.open("wb") as log:
         process = await asyncio.create_subprocess_exec(

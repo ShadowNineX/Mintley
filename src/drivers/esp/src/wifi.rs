@@ -65,6 +65,18 @@ static S3_STARTED: AtomicBool = AtomicBool::new(false);
 static RESUME_S3: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "trmnl-x")]
 static JOINING: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "trmnl-x")]
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "trmnl-x")]
+pub(crate) fn leaving_c5() -> bool {
+    LEAVING.load(SeqCst)
+}
+
+#[cfg(feature = "trmnl-x")]
+pub(crate) fn cancelling_join() -> bool {
+    leaving_c5() && JOINING.load(SeqCst)
+}
 
 pub fn start() -> Result<(), EspError> {
     // The configuration is copied on initialization. The handlers and event bases are static.
@@ -118,7 +130,7 @@ fn stop_s3() -> Result<(), EspError> {
 
 #[cfg(feature = "trmnl-x")]
 pub fn prepare_sleep() -> Result<(), EspError> {
-    if SCANNING.load(SeqCst) || JOINING.load(SeqCst) {
+    if SCANNING.load(SeqCst) || JOINING.load(SeqCst) || leaving_c5() {
         return Err(modem::busy());
     }
     modem::prepare_sleep()?;
@@ -184,7 +196,7 @@ fn init_config() -> sys::wifi_init_config_t {
 
 pub fn scan() -> Result<(), EspError> {
     #[cfg(feature = "trmnl-x")]
-    if JOINING.load(SeqCst) {
+    if JOINING.load(SeqCst) || leaving_c5() {
         return Err(modem::busy());
     }
     if WANTED.load(SeqCst) && !ONLINE.load(SeqCst) {
@@ -242,7 +254,7 @@ fn join_c5(command: Vec<u8>) -> Result<(), EspError> {
     JOINING.store(true, SeqCst);
     crate::report!("MINTLEY RADIO WIFI STATE connecting");
     let result = worker(move || {
-        if modem::join(command).is_err() {
+        if modem::join(command).is_err() && !leaving_c5() {
             crate::report!("MINTLEY RADIO WIFI STATE error Connection failed");
         }
         JOINING.store(false, SeqCst);
@@ -271,7 +283,7 @@ pub fn connect(ssid: &[u8], password: &[u8]) -> Result<(), EspError> {
     }
     #[cfg(feature = "trmnl-x")]
     {
-        if JOINING.load(SeqCst) || modem::online() {
+        if JOINING.load(SeqCst) || leaving_c5() || modem::online() {
             return Err(modem::busy());
         }
         if modem::prefer_c5(ssid, !password.is_empty())? {
@@ -312,11 +324,28 @@ fn join_s3() -> Result<(), EspError> {
 pub fn disconnect() -> Result<(), EspError> {
     #[cfg(feature = "trmnl-x")]
     {
-        if JOINING.load(SeqCst) || SCANNING.load(SeqCst) {
+        if SCANNING.load(SeqCst) {
             return Err(modem::busy());
         }
         if modem::online() || !S3_STARTED.load(SeqCst) {
-            return modem::disconnect();
+            if LEAVING.swap(true, SeqCst) {
+                return Ok(());
+            }
+            // Cancel a pending association or relay first. Its owner must leave
+            // UART data mode before another task can safely send CWQAP.
+            let result = worker(|| {
+                while JOINING.load(SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                if modem::disconnect().is_err() {
+                    crate::report!("MINTLEY RADIO WIFI STATE error Disconnect failed");
+                }
+                LEAVING.store(false, SeqCst);
+            });
+            if result.is_err() {
+                LEAVING.store(false, SeqCst);
+            }
+            return result;
         }
     }
     let was_wanted = WANTED.swap(false, SeqCst);

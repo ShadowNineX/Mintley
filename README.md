@@ -67,7 +67,7 @@ For the US keyboard demo, run `cargo run --locked -- --esp --secure-wifi` and jo
 The firmware runs ESP-IDF Wi-Fi station code and NimBLE. Wi-Fi scanning sees the emulator’s virtual access point. BLE scanning sees devices on the selected controller. In Linux or WSL with the approved project-local Bumble package, you can start a virtual peer in a separate terminal:
 
 ```sh
-PYTHONPATH="$PWD/target/esp-tools/bumble-test" target/esp-tools/venv/bin/python -B firmware/tests/smoke-settings.py --peer
+PYTHONPATH="$PWD/target/esp-tools/bumble-test" target/esp-tools/venv/bin/python -B tests/firmware/smoke-settings.py --peer
 ```
 
 Then launch `cargo run --locked -- --esp --ble-hci tcp:127.0.0.1:9544`. Select **Bluetooth LE** and scan for `Mintley Test Sensor`.
@@ -89,7 +89,7 @@ The ESP32-S3 station and BLE stacks are the device-side paths this simulator exe
 After building the ESP image, generate a sample app in Linux or WSL and install it from the desktop launcher.
 
 ```sh
-python3 firmware/tests/smoke-apps.py --fixtures target/app-fixtures
+python3 tests/firmware/smoke-apps.py --fixtures target/app-fixtures
 cargo run --locked -- --esp --install-app demo=target/app-fixtures/healthy.wasm
 ```
 
@@ -115,11 +115,11 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 After building the ESP image, run `cargo test --locked -p mintley-sim clock_in_firmware -- --ignored` to test Apps → Clock → Apps and cancel removal through the desktop transport. It boots a fresh emulator with temporary storage and skips account provisioning.
 
-Run `bash firmware/tests/smoke.sh` in Linux or WSL after building the emulator image. It boots Mintley twice and checks gesture dispatch, sleep, and flash persistence.
+Run `bash tests/firmware/smoke.sh` in Linux or WSL after building the emulator image. It boots Mintley twice and checks gesture dispatch, sleep, and flash persistence.
 
-Run `python3 firmware/tests/smoke-apps.py` for Wasm app persistence and fault isolation. Pass `--ssh --clock target/factory-apps/wasm32-unknown-unknown/release/clock.wasm` to check the firmware SSH server, SFTP, and Clock reinstall from a loopback package server.
+Run `python3 tests/firmware/smoke-apps.py` for Wasm app persistence and fault isolation. Pass `--ssh --clock target/factory-apps/wasm32-unknown-unknown/release/clock.wasm` to check the firmware SSH server, SFTP, and Clock reinstall from a loopback package server.
 
-With Bumble 0.0.236 available to Python, run `python3 firmware/tests/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 firmware/tests/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart.
+With Bumble 0.0.236 available to Python, run `python3 tests/firmware/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 tests/firmware/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart.
 
 | Location | Responsibility |
 | --- | --- |
@@ -129,7 +129,8 @@ With Bumble 0.0.236 available to Python, run `python3 firmware/tests/smoke-radio
 | [`src/sdk/`](src/sdk) | Public Rust SDK and shared Wasm ABI |
 | [`src/ui/`](src/ui) | Slint views, fonts and the shared Rust compositor |
 | [`src/firmware/`](src/firmware) | ESP32-S3 boot entry point and Cargo configuration |
-| [`firmware/`](firmware) | ESP-IDF configuration and binding inputs, build tools, and emulator smoke tests |
+| [`firmware/`](firmware) | ESP-IDF configuration and binding inputs and build tools |
+| [`tests/`](tests) | Rust unit tests, UI integration tests, and firmware smoke tests |
 | [`src/simulator/`](src/simulator) | Desktop window, emulated peripherals, host input, and ESP32-S3 emulator transport |
 
 See [the OS development guide](docs/development.md) for the event flow, app boundaries and focused tests. Edit `src/ui/focus-panel.slint` to change layout, typography, and panel controls. Slint renders the preview line by line at native panel resolution. Embedded distribution has its own licensing options. [Slint](https://slint.dev/) · [Embedded licensing options](https://slint.dev/pricing)

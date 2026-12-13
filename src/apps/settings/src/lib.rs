@@ -1,6 +1,7 @@
 mod network;
 mod password;
 #[cfg(test)]
+#[path = "../../../../tests/apps/settings.rs"]
 mod tests;
 mod view;
 mod wire;

@@ -61,7 +61,7 @@ async def main():
     with loopback_socket() as candidate:
         wifi_port = candidate.getsockname()[1]
     with loopback_socket() as sock, tempfile.TemporaryDirectory(prefix="mintley-radio-") as temp:
-        runner = (Path(__file__).parent.parent / "run.sh").resolve()
+        runner = Path(__file__).resolve().parents[2] / "firmware" / "run.sh"
         log_path = Path(temp) / "emulator.log"
         ble_port = sock.getsockname()[1]
         async with await open_tcp_server_transport_with_socket(sock) as transport:

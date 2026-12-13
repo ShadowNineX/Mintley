@@ -97,7 +97,7 @@ impl Drop for Tunnel {
 
 fn relay(listener: TcpListener, link: &mut Link<Uart>, stop: &AtomicBool) -> Result<(), Error> {
     let deadline = Instant::now() + Duration::from_secs(8);
-    while !stop.load(SeqCst) && Instant::now() < deadline {
+    while !stop.load(SeqCst) && !crate::wifi::leaving_c5() && Instant::now() < deadline {
         match listener.accept() {
             Ok((socket, peer)) if peer.ip().is_loopback() => {
                 drop(listener);
@@ -120,7 +120,11 @@ fn transfer(mut socket: TcpStream, link: &mut Link<Uart>, stop: &AtomicBool) -> 
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut buffer = [0; 2048];
     let mut pending = &buffer[..0];
-    while !stop.load(SeqCst) && Instant::now() < deadline && link.online {
+    while !stop.load(SeqCst)
+        && !crate::wifi::leaving_c5()
+        && Instant::now() < deadline
+        && link.online
+    {
         if !pending.is_empty() {
             match socket.write(pending) {
                 Ok(0) => break,

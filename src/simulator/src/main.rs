@@ -1,6 +1,7 @@
 mod desktop;
 mod emulator;
 #[cfg(test)]
+#[path = "../../../tests/simulator/guest.rs"]
 mod guest_test;
 mod keyboard;
 mod peripherals;

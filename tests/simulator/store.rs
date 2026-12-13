@@ -1,0 +1,83 @@
+use super::*;
+use mintley_core::timer::{Command, SESSION_MS, View};
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("mintley-test-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn state(&self) -> PathBuf {
+        self.0.join("focus.state")
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.state());
+        let _ = fs::remove_file(suffixed(&self.state(), ".lock"));
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[test]
+fn running_timer_advances_through_sleep_and_restart() {
+    let dir = TestDir::new();
+    let mut store = Store::open(dir.state()).unwrap();
+    let mut timer = store.load().unwrap();
+    assert_eq!(timer.view(0), View::Ready);
+    timer.update(10, Some(Command::Start));
+    store.save(&timer).unwrap();
+
+    // Simulated sleep reloads the same snapshot at a later time.
+    assert_eq!(store.load().unwrap().view(120_010), View::Running(23));
+    drop(store);
+
+    let mut store = Store::open(dir.state()).unwrap();
+    let mut timer = store.load().unwrap();
+    assert!(timer.update(SESSION_MS + 10, None));
+    assert_eq!(timer.view(SESSION_MS + 10), View::Finished);
+    store.save(&timer).unwrap();
+    assert_eq!(store.load().unwrap().view(0), View::Finished);
+}
+
+#[test]
+fn paused_timer_and_reset_survive_restart() {
+    let dir = TestDir::new();
+    {
+        let mut store = Store::open(dir.state()).unwrap();
+        let mut timer = store.load().unwrap();
+        timer.update(0, Some(Command::Start));
+        store.save(&timer).unwrap();
+        timer.update(120_000, Some(Command::Pause));
+        store.save(&timer).unwrap();
+    }
+    let mut store = Store::open(dir.state()).unwrap();
+    let mut timer = store.load().unwrap();
+    assert_eq!(timer.view(SESSION_MS * 10), View::Paused(23));
+    timer.update(SESSION_MS * 10, Some(Command::Reset));
+    store.save(&timer).unwrap();
+    drop(store);
+    assert_eq!(
+        Store::open(dir.state()).unwrap().load().unwrap(),
+        Timer::default()
+    );
+}
+
+#[test]
+fn corrupt_state_is_left_intact_and_open_store_is_exclusive() {
+    let dir = TestDir::new();
+    fs::write(dir.state(), b"invalid").unwrap();
+    let store = Store::open(dir.state()).unwrap();
+    assert_eq!(store.load().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert!(Store::open(dir.state()).is_err());
+    assert_eq!(fs::read(dir.state()).unwrap(), b"invalid");
+}

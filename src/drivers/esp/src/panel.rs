@@ -97,7 +97,8 @@ impl Panel {
         power::configure()?;
         // Avoid allocating or fragmenting the heap on every repaint.
         for rows in [&mut panel.rows, &mut panel.pending] {
-            rows.try_reserve_exact(HEIGHT as usize).map_err(|_| NO_MEMORY)?;
+            rows.try_reserve_exact(HEIGHT as usize)
+                .map_err(|_| NO_MEMORY)?;
         }
         *BOARD.lock().map_err(|_| INVALID_STATE)? = Lifecycle::Ready;
         Ok(panel)
@@ -184,9 +185,11 @@ impl DisplayDriver for Panel {
         // would cost another 1.25 MiB, and FastEPD's pPrevious aliases pCurrent.
         let frame = unsafe { slice::from_raw_parts(self.state.pCurrent, FRAME_BYTES) };
         self.pending.clear();
-        self.pending.extend(frame.chunks_exact(ROW_BYTES).map(|row| unsafe {
-            sys::esp_rom_crc32_le(0, row.as_ptr(), ROW_BYTES as u32)
-        }));
+        self.pending.extend(
+            frame
+                .chunks_exact(ROW_BYTES)
+                .map(|row| unsafe { sys::esp_rom_crc32_le(0, row.as_ptr(), ROW_BYTES as u32) }),
+        );
         let scene = matches!(update, FrameUpdate::Scene);
         let Some(waveform) = gray4::plan(&self.rows, &self.pending, self.cycle, scene) else {
             return Ok(false);

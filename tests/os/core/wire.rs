@@ -1,0 +1,71 @@
+extern crate std;
+
+use super::*;
+
+#[test]
+fn status_reports_keep_wifi_strength() {
+    for (online, rssi, wire) in [
+        (false, Some(-55), "MINTLEY STATUS 0 100 0"),
+        (true, Some(-90), "MINTLEY STATUS 0 100 1"),
+        (true, Some(-72), "MINTLEY STATUS 0 100 2"),
+        (true, Some(-51), "MINTLEY STATUS 0 100 3"),
+        (true, None, "MINTLEY STATUS 0 100 3"),
+    ] {
+        let report = Report::Status(DeviceStatus::at(0, 0, Some(100), online).with_wifi_rssi(rssi));
+        assert_eq!(std::format!("{report}"), wire);
+        assert_eq!(decode_report(wire), Some(report));
+    }
+    assert_eq!(decode_report("MINTLEY STATUS 0 100 0 2"), None);
+    assert_eq!(decode_report("MINTLEY STATUS 0 100 4"), None);
+}
+
+#[test]
+fn serial_input_preserves_all_gestures() {
+    for byte in b"123ABCabc<>[](){}s".iter().chain(CHORD_CODES).copied() {
+        assert_eq!(decode_event(byte).and_then(encode_event), Some(byte));
+    }
+    assert_eq!(encode_event(Event::Tick), None);
+    assert_eq!(decode_event(b'\n'), None);
+}
+
+#[test]
+fn chord_codes_preserve_each_combination_and_action() {
+    for chord in Chord::ALL {
+        for kind in ChordGesture::ALL {
+            let event = Event::Touch(Gesture::Chord(chord, kind));
+            assert_eq!(decode_event(encode_event(event).unwrap()), Some(event));
+        }
+    }
+    assert_eq!(
+        decode_report("MINTLEY CHORD L"),
+        Some(Report::Chord(Chord::BothEnds, ChordGesture::Hold))
+    );
+}
+
+#[test]
+fn wide_swipe_codes_preserve_direction_and_span() {
+    for (byte, gesture) in [
+        (b'(', Gesture::SwipeLeftTwoZones),
+        (b')', Gesture::SwipeRightTwoZones),
+        (b'{', Gesture::SwipeLeftThreeZones),
+        (b'}', Gesture::SwipeRightThreeZones),
+    ] {
+        let event = Event::Touch(gesture);
+        assert_eq!(decode_event(byte), Some(event));
+        assert_eq!(encode_event(event), Some(byte));
+    }
+}
+
+#[test]
+fn only_valid_frame_and_power_reports_are_decoded() {
+    assert_eq!(
+        decode_report("MINTLEY FRAME RUNNING 24\r\n"),
+        Some(Report::Frame(View::Running(24)))
+    );
+    assert_eq!(
+        decode_report("MINTLEY POWER ASLEEP"),
+        Some(Report::Power { asleep: true })
+    );
+    assert_eq!(decode_report("MINTLEY FRAME PAUSED 0"), None);
+    assert_eq!(decode_report("ESP-IDF v5.5.2"), None);
+}

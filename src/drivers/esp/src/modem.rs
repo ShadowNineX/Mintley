@@ -133,7 +133,7 @@ pub(crate) fn join(command: Vec<u8>) -> Result<(), Error> {
 }
 
 pub(crate) fn disconnect() -> Result<(), EspError> {
-    let mut radio = RADIO.try_lock().map_err(|_| busy())?;
+    let mut radio = RADIO.lock().map_err(|_| busy())?;
     radio.resume_command = None;
     if let Some(link) = radio.link.as_mut() {
         // Cutting EN also ends the association if the modem stops answering.
