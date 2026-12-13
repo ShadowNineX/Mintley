@@ -6,6 +6,30 @@ root=$(cd -- "$here/.." && pwd)
 tools="$root/target/esp-tools"
 toolchain=${MINTLEY_ESP_TOOLCHAIN:-esp}
 features=()
+# esp-idf-sys resolves environment-supplied headers from its build directory.
+# Write absolute paths into the ignored build cache, once per target.
+configure_bindings() {
+    local component=$1 header=$2 module=${3:-}
+    cat <<EOF
+[[extra_components]]
+component_dirs = ["$here/dependencies/$component"]
+bindings_header = "$here/dependencies/$component/include/$header"
+EOF
+    if [[ -n "$module" ]]; then printf 'bindings_module = "%s"\n' "$module"; fi
+}
+
+write_if_changed() {
+    local file=$1
+    local next
+    next=$(mktemp "$file.XXXXXX")
+    cat > "$next"
+    if cmp -s "$next" "$file"; then
+        rm -f -- "$next"
+    else
+        mv -f -- "$next" "$file"
+    fi
+}
+
 case "${1:-}" in
     --board)
         out="$root/target/trmnl-x"
@@ -13,19 +37,12 @@ case "${1:-}" in
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/build}"
         paths=$(bash "$here/tools/fetch-stock.sh" --paths)
         export MINTLEY_STOCK_DIR="${paths%%$'\n'*}" MINTLEY_FASTEPD_DIR="${paths##*$'\n'}"
-        grep -Ev '^CONFIG_(ESP_CONSOLE_UART_DEFAULT|ESP_MAIN_TASK_STACK_SIZE|PARTITION_TABLE_CUSTOM_FILENAME)=' \
-            "$here/sdkconfig.defaults" > "$out/sdkconfig.defaults"
-        cat "$here/sdkconfig.trmnl-x" >> "$out/sdkconfig.defaults"
+        { grep -Ev '^CONFIG_(ESP_CONSOLE_UART_DEFAULT|ESP_MAIN_TASK_STACK_SIZE|PARTITION_TABLE_CUSTOM_FILENAME)=' \
+            "$here/sdkconfig.defaults"
+          cat "$here/sdkconfig.trmnl-x"
+        } | write_if_changed "$out/sdkconfig.defaults"
         export ESP_IDF_SDKCONFIG_DEFAULTS="$out/sdkconfig.defaults"
         export ESP_IDF_GLOB_MINTLEY_PARTITIONS="partitions.trmnl-x.csv"
-        # esp-idf-sys resolves environment-supplied headers from its build directory.
-        cat > "$out/panel.toml" <<EOF
-[[extra_components]]
-component_dirs = ["$here/dependencies/fastepd"]
-bindings_header = "$here/dependencies/fastepd/include/mintley_fastepd.h"
-bindings_module = "fastepd"
-EOF
-        export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE="$out/panel.toml"
         features=(--features trmnl-x)
         ;;
     "")
@@ -34,6 +51,14 @@ EOF
         ;;
     *) echo "Usage: bash firmware/build.sh [--board]" >&2; exit 2 ;;
 esac
+mkdir -p -- "$out"
+{
+    configure_bindings wamr mintley_wasm.h wamr
+    configure_bindings wolfssh mintley_ssh.h wolf
+    configure_bindings breezybox mintley_shell.h
+    if [[ ${1:-} == --board ]]; then configure_bindings fastepd mintley_fastepd.h fastepd; fi
+} | write_if_changed "$out/bindings.toml"
+export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE="$out/bindings.toml"
 build="${CARGO_TARGET_DIR:-$out}/xtensa-esp32s3-espidf/release"
 
 if [[ -x "$tools/cargo/bin/rustup" ]]; then
@@ -72,6 +97,8 @@ cd -- "$root"
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=4096 -C link-arg=--max-memory=65536 -C strip=symbols" \
     cargo +stable build --release --locked --target wasm32-unknown-unknown \
     --target-dir "$root/target/factory-apps" -p mintley-clock
+clock="$root/target/factory-apps/wasm32-unknown-unknown/release/clock.wasm"
+gzip -n -9 -c -- "$clock" | write_if_changed "$clock.gz"
 cd -- "$root/src/firmware"
 cargo "+$toolchain" build --release --locked "${features[@]}"
 
@@ -79,6 +106,7 @@ if [[ ${1:-} == --board ]]; then
     espflash save-image --chip esp32s3 --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
         --partition-table "$here/partitions.trmnl-x.csv" "$build/mintley-esp32s3" "$out/mintley-app.bin"
     cp -- "$build/mintley-esp32s3" "$out/mintley.elf"
+    gzip -n -9 -c -- "$out/mintley-app.bin" > "$out/mintley-app.bin.gz"
     exit 0
 fi
 
@@ -92,3 +120,4 @@ espflash save-image --chip esp32s3 --flash-size 16mb --flash-mode dio --flash-fr
 cp -- "$build/mintley-esp32s3" "$elf"
 mv -f -- "$elf" "$root/target/esp32s3/mintley.elf"
 mv -f -- "$image" "$root/target/esp32s3/mintley.bin"
+gzip -n -9 -c -- "$out/mintley.bin" > "$out/mintley.bin.gz"

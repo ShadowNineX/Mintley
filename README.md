@@ -31,7 +31,7 @@ A running timer uses a saved wall-clock deadline, so elapsed time counts while t
 
 ## ESP32-S3 emulator
 
-Build in Linux or WSL with the ESP Rust toolchain (`esp`), stable Rust with the `wasm32-unknown-unknown` target, `ldproxy`, `espflash`, Python, CMake, and Ninja. The build pins ESP-IDF v5.5.2. The launcher uses Espressif `esp-emu` v1.4.0 with the real ESP32-S3 ROM. [ESP Rust setup](https://docs.espressif.com/projects/rust/book/) · [Espressif emulator setup](https://github.com/espressif/esp-emulator/blob/v1.4.0/docs/guides/GETTING-STARTED.md)
+Build in Linux or WSL with the ESP Rust toolchain (`esp`), stable Rust with `rustfmt` and the `wasm32-unknown-unknown` target, `ldproxy`, `espflash`, gzip, Python, CMake, and Ninja. The build pins ESP-IDF v5.5.2. The launcher uses Espressif `esp-emu` v1.4.0 with the real ESP32-S3 ROM. [ESP Rust setup](https://docs.espressif.com/projects/rust/book/) · [Espressif emulator setup](https://github.com/espressif/esp-emulator/blob/v1.4.0/docs/guides/GETTING-STARTED.md)
 
 From a Linux shell with a desktop session, build and launch.
 
@@ -48,6 +48,8 @@ cargo run --locked
 ```
 
 You can also run `bash firmware/run.sh` for the serial console. Send `1`–`3` for taps, `A`–`C` for double taps, `a`–`c` for holds, `<` and `>` for one-zone swipes, `(` and `)` for two-zone swipes, `{` and `}` for three-zone swipes, `[` and `]` for flicks, `L` for the both-ends hold, `s` for sleep, or `q` to exit. Normal exit saves emulated NVS to `.mintley/esp32s3.nvs.bin` and `/data` to the companion `.apps` file. Set `MINTLEY_ESP_STATE` to use a different pair.
+
+The build keeps the raw boot image and writes a compressed download to `target/esp32s3/mintley.bin.gz`. The [standalone board build](docs/hardware.md) has its own output directory and partition layout.
 
 The ESP32-S3 runs the timer, gesture actions, and persistence under ESP-IDF and FreeRTOS. The desktop supplies touch input and paints the panel from the firmware’s display updates over the emulator console. Sleep is modeled by the app. Board-specific touch timing, the FastEPD electrical interface, 5 GHz on the ESP32-C5, and actual power use require hardware verification. Espressif lists virtual 2.4 GHz Wi-Fi support and does not list 5 GHz for the C5. [Espressif emulator support matrix](https://github.com/espressif/esp-emulator/blob/v1.4.0/docs/guides/FEATURES.md)
 
@@ -103,17 +105,17 @@ ssh -p 2222 -i /path/to/id_ed25519 mintley@127.0.0.1
 sftp -P 2222 -i /path/to/id_ed25519 mintley@127.0.0.1
 ```
 
-`--ssh-port` joins virtual Wi-Fi and forwards only host loopback. Provisioning persists the authorized public key, so subsequent starts can omit `--ssh-key`. SSH and SFTP share the `/data/files` workspace. The BreezyBox shell supports commands such as `ls`, `cd`, `mkdir`, `cat`, `cp`, and `mv`, plus pipes and redirection. Use `apps list`, `apps install ID FILE`, `apps install-url ID URL`, `apps run ID`, and `apps remove ID` to manage apps. [App platform and Clock setup](docs/app-platform.md)
+`--ssh-port` joins virtual Wi-Fi and forwards only host loopback. Provisioning persists the authorized public key, so subsequent starts can omit `--ssh-key`. SSH and SFTP start in `/home` and share the [Unix filesystem](docs/filesystem.md). The BreezyBox shell supports commands such as `ls`, `cd`, `mkdir`, `cat`, `cp`, and `mv`, plus pipes and redirection. Use `apps list`, `apps install ID FILE`, `apps install-url ID URL`, `apps run ID`, and `apps remove ID` to manage apps. [App platform and Clock setup](docs/app-platform.md)
 
 ## Verify
 
 ```sh
 cargo test --locked --workspace
-cargo check --locked -p mintley-core --lib
+cargo check --locked --no-default-features --lib
 cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-After building the ESP image, run `cargo test --locked -p mintley-sim clock_in_firmware -- --ignored` to test Apps → Clock → Apps and cancel removal through the desktop transport. It boots a fresh emulator with temporary storage and skips account provisioning.
+After building the ESP image, run `cargo test --locked clock_in_firmware -- --ignored` to test Apps → Clock → Apps and cancel removal through the desktop transport. It boots a fresh emulator with temporary storage and skips account provisioning.
 
 Run `bash tests/firmware/smoke.sh` in Linux or WSL after building the emulator image. It boots Mintley twice and checks gesture dispatch, sleep, and flash persistence.
 
@@ -121,10 +123,14 @@ Run `python3 tests/firmware/smoke-apps.py` for Wasm app persistence and fault is
 
 With Bumble 0.0.236 available to Python, run `python3 tests/firmware/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 tests/firmware/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart.
 
+## Project layout
+
+The main `mintley` package contains the shared OS and desktop simulator. The SDK and installable Clock app are workspace members. The Xtensa firmware has a separate manifest and lockfile for its toolchain.
+
 | Location | Responsibility |
 | --- | --- |
 | [`src/drivers/`](src/drivers) | IQS323 register decoding, display interface and refresh policy, plus ESP drivers under `src/drivers/esp` |
-| [`src/os/`](src/os) | Portable timer, gesture and keyboard state in `src/os/core`, navigation and foreground state in `src/os/session`, and app management, networking, SSH, and shell services in `src/os/esp` |
+| [`src/os/`](src/os) | Portable timer, gesture and keyboard state in `src/os`, navigation and foreground state in `src/os/session`, and app management, networking, SSH, and shell services in `src/os/esp` |
 | [`src/apps/`](src/apps) | Clock, Settings and TRMNL, including the TRMNL ESP service and its stored preferences |
 | [`src/sdk/`](src/sdk) | Public Rust SDK and shared Wasm ABI |
 | [`src/ui/`](src/ui) | Slint views, fonts and the shared Rust compositor |
@@ -139,13 +145,15 @@ See [the OS development guide](docs/development.md) for the event flow, app boun
 
 The entry point in `src/firmware/src/main.rs` links ESP-IDF and starts Mintley's OS. The build downloads wolfSSH, wolfCrypt, BreezyBox, and WAMR by pinned commit, verifies the archive checksums, and compiles the upstream sources from the ignored `target/esp-tools` cache. Build settings, pins, and binding inputs live in `firmware/dependencies`.
 
-`esp-idf-sys` runs bindgen during the Xtensa build. Wi-Fi and NimBLE use its existing ESP-IDF bindings. The other libraries register their directories and public headers explicitly through `extra_components` in `src/os/esp/Cargo.toml`. Bindgen generates target-specific Rust declarations for the libraries, and the Rust modules handle resource ownership, callbacks, and errors at that boundary. Use `bash firmware/build.sh` to fetch the pinned sources, generate bindings, and build the image together. [ESP-IDF build options](https://github.com/esp-rs/esp-idf-sys/blob/master/BUILD-OPTIONS.md#extra-components) · [Bindgen guide](https://rust-lang.github.io/rust-bindgen/introduction.html)
+`esp-idf-sys` runs bindgen during the Xtensa build. Wi-Fi and NimBLE use its existing ESP-IDF bindings. The other libraries register their directories and public headers explicitly through `extra_components` generated by `firmware/build.sh`. Bindgen generates target-specific Rust declarations for the libraries, and the Rust modules handle resource ownership, callbacks, and errors at that boundary. Use `bash firmware/build.sh` to fetch the pinned sources, generate bindings, and build the image together. [ESP-IDF build options](https://github.com/esp-rs/esp-idf-sys/blob/master/BUILD-OPTIONS.md#extra-components) · [Bindgen guide](https://rust-lang.github.io/rust-bindgen/introduction.html)
 
-- `dependencies/wamr` uses WAMR's upstream ESP-IDF recipe and configures the interpreter and bounded allocator.
-- `dependencies/breezybox` selects BreezyBox's parser and file commands. It uses the upstream headers and scopes filesystem symbol remapping to those sources. The shell session and filesystem callbacks live in Rust.
-- `dependencies/wolfssh` selects the wolfSSH and wolfCrypt sources and settings used for the device's SSH and SFTP service.
+- `firmware/dependencies/wamr` uses WAMR's upstream ESP-IDF recipe and configures the interpreter and bounded allocator.
+- `firmware/dependencies/breezybox` selects BreezyBox's parser and file commands. It uses the upstream headers and scopes filesystem symbol remapping to those sources. The shell session and filesystem callbacks live in Rust.
+- `firmware/dependencies/wolfssh` selects the wolfSSH and wolfCrypt sources and settings used for the device's SSH and SFTP service.
 
 ## Before hardware bring-up
+
+Build the standalone target with `bash firmware/build.sh --board`. Read the [hardware and recovery checklist](docs/hardware.md) first. This command only creates local artifacts.
 
 **Keep the emulator image off physical devices.** Its boot path expects a host clock handshake. The desktop currently runs the interactive session and Slint renderer. For USB detection, follow the TRMNL X section of [TRMNL’s dock and boot mode guide](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode). A visible USB serial interface alone does not establish that the ROM loader is ready.
 

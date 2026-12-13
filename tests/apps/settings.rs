@@ -59,7 +59,7 @@ fn preview_uses_reported_layout_and_sends_exact_utf8_scalars() {
     assert_eq!(view.status.as_str(), "Network");
     assert_eq!(view.mask.as_str(), "**");
     assert_eq!(view.focus, 54);
-    assert_eq!(view.keys.len(), mintley_core::keyboard::ROW_COUNT);
+    assert_eq!(view.keys.len(), crate::os::keyboard::ROW_COUNT);
     assert_eq!(settings.type_char('ö').unwrap().encode(), "!kt:c3b6\n");
     assert_eq!(settings.type_char('🙂').unwrap().encode(), "!kt:f09f9982\n");
     assert!(settings.type_char('\n').is_none());

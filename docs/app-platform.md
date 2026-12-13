@@ -8,7 +8,7 @@ Apps submit content. Mintley's compositor owns the draw target and places the fo
 
 ## Sideloaded apps
 
-Use the `mintley-sdk` Rust crate from `src/sdk/rust`. Each app has a unique ID and a Wasm package up to 16 KiB with a `mintley_main() -> i32` export. The number of apps is limited by free space on the shared 1 MiB data partition. WAMR gives each invocation a fresh instance in a bounded 128 KiB arena with one 64 KiB linear-memory page and a 25,000-instruction limit. A guest trap returns the launcher to Apps with the fault message. [WAMR 2.4.6](https://github.com/bytecodealliance/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7)
+Use the `mintley-sdk` Rust crate from `src/sdk`. Each app has a unique ID and a Wasm package up to 16 KiB with a `mintley_main() -> i32` export. The number of apps is limited by free space on the shared data partition (1 MiB in the emulator, 9 MiB in the board layout). WAMR gives each invocation a fresh instance in a bounded 128 KiB arena with one 64 KiB linear-memory page and a 25,000-instruction limit. A guest trap returns the launcher to Apps with the fault message. [WAMR 2.4.6](https://github.com/bytecodealliance/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7)
 
 ### Display and notifications
 
@@ -18,18 +18,24 @@ Use the `mintley-sdk` Rust crate from `src/sdk/rust`. Each app has a unique ID a
 
 The host accepts one page and one toast per run. It validates both requests, then publishes them after the entry point returns without trapping. The public SDK handles the Wasm calls and provides typed errors.
 
-Build the [Notes example](../src/sdk/rust/examples/notes.rs) from the repository root in Bash or WSL.
+Build the [Notes example](../src/sdk/examples/notes.rs) from the repository root in Bash or WSL.
 
 ```bash
 rustup target add wasm32-unknown-unknown
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=4096 -C link-arg=--max-memory=65536 -C strip=symbols" \
   cargo build --locked --release -p mintley-sdk --example notes --target wasm32-unknown-unknown
-cargo run --locked -p mintley-sim -- --esp --install-app notes=target/wasm32-unknown-unknown/release/examples/notes.wasm
+cargo run --locked -- --esp --install-app notes=target/wasm32-unknown-unknown/release/examples/notes.wasm
 ```
 
 Native Xtensa ELF loading gives code direct CPU execution. On this target it would also need a verified unprivileged boundary and a recovery path for native faults. Espressif's privilege-separation demo uses an older patched ESP-IDF, so native ELF is outside the current app interface. [Espressif ELF loader](https://components.espressif.com/components/espressif/elf_loader/versions/2.1.0/readme?language=en) · [ESP privilege separation](https://github.com/espressif/esp-privilege-separation)
 
 The installer validates a replacement before writing it. Two CRC-checked slots per app on the wear-leveled FAT volume keep the previous committed image available during an interrupted update. Removal frees both slots. The emulator saves this volume next to timer NVS on normal exit. Adding, running, and removing apps leaves the base firmware image intact.
+
+### Compressed packages
+
+The same installer accepts raw Wasm and a single gzip member through the simulator, SFTP plus `apps install`, or `apps install-url`. The encoded file and decoded module must each fit in 16 KiB. The [Rust codec](../src/os/package.rs) checks the gzip trailer, rejects concatenated members and stops decoding at the limit. The runtime validates the module before replacing any installed version. It stores the smaller of the original Wasm and its best-compression gzip representation. Slot checksums cover stored bytes. Only launching the app requires decompression.
+
+To package a build, run `gzip -n -9 -c notes.wasm > notes.wasm.gz`. Serve this file as a binary download. The firmware build produces both `clock.wasm` and `clock.wasm.gz` in the same directory.
 
 ### Clock
 
@@ -37,7 +43,7 @@ The firmware build packages the [Clock user app](../src/apps/clock) and installs
 
 Reuse the package from the firmware build with `--install-app clock=target/factory-apps/wasm32-unknown-unknown/release/clock.wasm`. Repeat `--install-app ID=FILE` for other packages.
 
-To reinstall from a package server, run `apps install-url clock https://your-server.example/clock.wasm` over SSH. The firmware checks HTTPS certificates, bounds the download size, and validates the Wasm package before installing it.
+To reinstall from a package server, run `apps install-url clock https://your-server.example/clock.wasm.gz` over SSH. The firmware checks HTTPS certificates, bounds the download size, and validates the Wasm package before installing it.
 
 For localhost testing, add `--app-local-http` to the emulator launch options and run the following in a second WSL terminal.
 
@@ -45,11 +51,11 @@ For localhost testing, add `--app-local-http` to the emulator launch options and
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/factory-apps/wasm32-unknown-unknown/release
 ```
 
-In the Mintley SSH shell, run `apps install-url clock http://localhost:8000/clock.wasm`. With this flag, the package installer resolves localhost to the emulator's host gateway. The flag is scoped to the current emulator run.
+In the Mintley SSH shell, run `apps install-url clock http://localhost:8000/clock.wasm.gz`. With this flag, the package installer resolves localhost to the emulator's host gateway. The flag is scoped to the current emulator run.
 
 ## Device administration
 
-The opt-in SSH service runs in Rust and uses generated bindings to wolfSSH and wolfCrypt. The `mintley` account uses an authorized Ed25519 or P-256 public key. The server generates its host key on first start. OpenSSH can start a PTY session or run a command directly. BreezyBox provides the Unix-style command parser and file commands. Mintley handles the shell session and `apps` command in Rust. SFTP and shell file operations use `/data/files`. App records and SSH keys live in separate directories on `/data`. [Rust and upstream bindings](../README.md#rust-and-upstream-bindings)
+The opt-in SSH service runs in Rust and uses generated bindings to wolfSSH and wolfCrypt. The `mintley` account uses an authorized Ed25519 or P-256 public key. The server generates its host key on first start. OpenSSH can start a PTY session or run a command directly. BreezyBox provides the Unix-style command parser and file commands. Mintley handles the shell session and `apps` command in Rust. SFTP and the shell share a [Unix filesystem](filesystem.md) and start in `/home`. App records and SSH keys live in separate directories on `/data`. [Rust and upstream bindings](../README.md#rust-and-upstream-bindings)
 
 For local emulator use, `--ssh-port` forwards host loopback to firmware port 22. Firmware provisioning uses the trusted serial console with `~ssh-key <keytype> <public-key-blob>` and `~ssh-start`. Use `~ssh-stop` to stop the service. [SSH run instructions](../README.md#sideloading-and-ssh)
 

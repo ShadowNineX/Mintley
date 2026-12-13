@@ -1,5 +1,5 @@
 use super::*;
-use mintley_core::timer::{Command, SESSION_MS, View};
+use mintley::os::timer::{Command, SESSION_MS, View};
 
 struct TestDir(PathBuf);
 

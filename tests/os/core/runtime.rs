@@ -1,5 +1,5 @@
 use super::*;
-use crate::timer::SESSION_MS;
+use crate::os::timer::SESSION_MS;
 
 #[derive(Default)]
 struct Memory {

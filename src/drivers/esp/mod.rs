@@ -1,0 +1,55 @@
+pub mod battery;
+pub mod ble;
+#[cfg(not(feature = "trmnl-x"))]
+pub mod clock;
+pub mod http;
+#[cfg(feature = "trmnl-x")]
+mod i2c;
+#[cfg(feature = "trmnl-x")]
+pub mod iqs323;
+#[cfg(feature = "trmnl-x")]
+pub mod modem;
+pub mod nvs;
+#[cfg(feature = "trmnl-x")]
+pub mod panel;
+#[cfg(feature = "trmnl-x")]
+pub mod reports;
+#[cfg(not(feature = "trmnl-x"))]
+pub mod touchbar;
+#[cfg(not(feature = "trmnl-x"))]
+pub mod uart;
+#[cfg(feature = "trmnl-x")]
+pub mod usb;
+pub mod wifi;
+
+use std::fmt;
+
+pub use esp_idf_sys::EspError;
+
+/// The emulator forwards service reports over its console. The physical board
+/// consumes them on the UI task, never on the C5's UART.
+#[cfg(not(feature = "trmnl-x"))]
+#[macro_export]
+macro_rules! report {
+    ($($arg:tt)*) => { ::std::println!($($arg)*) };
+}
+
+#[cfg(feature = "trmnl-x")]
+#[macro_export]
+macro_rules! report {
+    ($($arg:tt)*) => { $crate::drivers::reports::send(::std::format!($($arg)*)) };
+}
+
+struct Hex<'a>(&'a [u8]);
+
+impl fmt::Display for Hex<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return out.write_str("-");
+        }
+        for byte in self.0 {
+            write!(out, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}

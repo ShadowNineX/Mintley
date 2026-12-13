@@ -2,18 +2,29 @@
 name = "mintley-esp32s3"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 
 [features]
-trmnl-x = ["mintley-esp-os/trmnl-x", "mintley-esp-drivers/trmnl-x"]
+trmnl-x = ["mintley/ui", "dep:embedded-graphics"]
 
 [dependencies]
-esp-idf-sys = "=0.38.1"
-mintley-esp-drivers = { path = "../drivers/esp" }
-mintley-esp-os = { path = "../os/esp" }
+embedded-graphics = { version = "0.8.2", optional = true }
+esp-idf-sys = "0.39.0"
+mintley = { path = "../..", default-features = false }
 
 [build-dependencies]
 embuild = { version = "0.33.7", features = ["espidf"] }
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# The Xtensa size-optimized codec crashed on first boot when dropping the
+# gzip decoder. Keep the tested optimization level for these two crates.
+[profile.release.package.miniz_oxide]
+opt-level = 2
+
+[profile.release.package.flate2]
+opt-level = 2

@@ -16,7 +16,7 @@ presentation backend and uses the same OS screens.
   compiles the pinned upstream header's C implementation once. The
   `esp-idf-sys` bindgen input uses the same includes. No Arduino core,
   hand-maintained ABI declarations or vendored driver sources are needed.
-- [The driver build script](../src/drivers/esp/build.rs) extracts the
+- [The driver build script](../src/firmware/stock.rs) extracts the
   [stock nine-pass grayscale table](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/src/display.cpp#L100-L117)
   from the verified archive into Cargo's build directory. The X sets
   three partial and full monochrome passes and uses this separate
@@ -25,7 +25,7 @@ presentation backend and uses the same OS screens.
 
 ## Refresh and power
 
-[Panel](../src/drivers/esp/src/panel.rs) opens once per boot after I²C0
+[Panel](../src/drivers/esp/panel.rs) opens once per boot after I²C0
 on GPIO39/40 is available. FastEPD owns the frame in PSRAM. Even pixels
 occupy the high nibble, black is 0 and white is 15. The driver applies
 mirroring at scanout. The packed frame uses 1,314,144 bytes and FastEPD
@@ -42,7 +42,7 @@ differential update would treat part of the 4-bit frame as a previous
 plane, so this backend uses `bbepFullUpdate` with an optional rectangle.
 The simulator's partial refresh effect is an approximation.
 
-[Power control](../src/drivers/esp/src/panel/power.rs) shares FastEPD's
+[Power control](../src/drivers/esp/panel/power.rs) shares FastEPD's
 expander state and serializes display and ESP32-C5 operations. The
 [pinned power routine](https://github.com/bitbank2/FastEPD/blob/9a84c35e52849f9f22d2a7ad5231ef501be49e04/src/FastEPD.inl#L808-L872)
 waits indefinitely on expander pin 14. Mintley performs the same startup
@@ -54,7 +54,7 @@ measure the rails.
 
 ## Validation boundary
 
-Run `cargo test -p mintley-drivers display::` for packed pixels, clipping,
+Run `cargo test display::` for packed pixels, clipping,
 refresh cadence and duplicate suppression. The ESP build script tests
 also check the grayscale endpoints against the pinned source. A build or
 simulator run cannot verify panel timing, pin wiring or sleep current.

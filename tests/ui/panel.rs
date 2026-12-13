@@ -4,9 +4,9 @@ use embedded_graphics::{
     pixelcolor::{Gray4, GrayColor},
     prelude::*,
 };
-use mintley_core::{display::Bitmap, status::DeviceStatus, timer::View};
-use mintley_drivers::display::{HEIGHT, WIDTH};
-use mintley_ui::{
+use mintley::drivers::display::{HEIGHT, WIDTH};
+use mintley::os::{display::Bitmap, status::DeviceStatus, timer::View};
+use mintley::ui::{
     AppCard, AppCardKind, AppTile, AppView, AppsView, Control, HomeView, KeyRow, Panel,
     SettingsView,
 };

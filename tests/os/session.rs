@@ -1,12 +1,12 @@
 use super::*;
-use mintley_core::{
+use crate::apps::trmnl::wire::{self, AccountStatus, Source};
+use crate::os::{
     apps::{AppId, Failure, Report},
     navigation::NavigationInput as Input,
     runtime::Event,
     touch::{Chord, ChordGesture, Gesture, Zone},
 };
-use mintley_trmnl::wire::{self, AccountStatus, Source};
-use mintley_ui::Screen;
+use crate::ui::Screen;
 
 const NOW: Duration = Duration::ZERO;
 

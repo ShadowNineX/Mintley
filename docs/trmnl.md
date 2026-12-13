@@ -4,7 +4,7 @@ Open **TRMNL** from Mintley Home. The left touch zone goes Home, the center adva
 
 | Source | Screens | Refresh interval |
 | --- | --- | --- |
-| Local playlist | PNG or BMP files in `/data/files/trmnl`, in filename order | Mintley Settings, 15 minutes by default |
+| Local playlist | PNG or BMP files in `/home/trmnl`, in filename order | Mintley Settings, 15 minutes by default |
 | TRMNL Cloud | Your existing TRMNL playlist, schedules, and presentation settings | Next check-in time returned by TRMNL |
 | Custom server | A Display API-compatible server you provide | Next check-in time returned by that server |
 
@@ -12,12 +12,12 @@ Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` dir
 
 ## Try it in the emulator
 
-After building the ESP32-S3 image, run `cargo run --locked -p mintley-sim -- --esp --trmnl-demo` from the workspace. Open **TRMNL** and tap the center zone to advance. The demo serves sample PNGs from a loopback Display API, advances every 30 seconds, and uses temporary virtual flash. Python 3 is required on the same host as the emulator.
+After building the ESP32-S3 image, run `cargo run --locked -- --esp --trmnl-demo` from the workspace. Open **TRMNL** and tap the center zone to advance. The demo serves sample PNGs from a loopback Display API, advances every 30 seconds, and uses temporary virtual flash. Python 3 is required on the same host as the emulator.
 
 ## Pair a separate device on TRMNL.com
 
 1. Claim a BYOD device on TRMNL. Use the Friendly ID supplied by the claim in the website's **Add new device** dialog. Stock firmware calls `GET /api/setup` with its MAC to retrieve the Friendly ID and device API key after TRMNL knows the device. [Claim a device](https://trmnl.com/claim-a-device) · [TRMNL BYOD setup](https://docs.trmnl.com/go/diy/byod)
-2. Launch the normal simulator with `cargo run --locked -p mintley-sim -- --esp --wifi`. Select **Settings → TRMNL → Source → TRMNL Cloud**, then open **Pair with TRMNL** from the TRMNL settings menu.
+2. Launch the normal simulator with `cargo run --locked -- --esp --wifi`. Select **Settings → TRMNL → Source → TRMNL Cloud**, then open **Pair with TRMNL** from the TRMNL settings menu.
 3. On the website, open the new BYOD device's **Developer Perks** and save the **BYOD MAC address** Mintley displays. Return to Mintley and select **Pair with website**. Mintley calls the official setup endpoint and shows the returned Friendly ID after saving the key.
 4. Open **TRMNL** on Mintley Home. Close the emulator normally to save virtual flash. Keep the same `MINTLEY_ESP_STATE` path or the default `.mintley/esp32s3.nvs.bin` between launches. The stored MAC, Friendly ID, and device key are reused.
 
@@ -51,7 +51,7 @@ Set plugin **Text Scale**, **Theme**, **Font Family**, and **Screen Rotation** o
 
 A built-in app can register a Settings entry with `AppId::settings_title`. TRMNL registers Source, Refresh rate, Fullscreen, Background refresh, Image rotation, Pair with TRMNL for Cloud, and Device information. The sideloaded Wasm ABI supports notifications. Settings registration currently applies to built-in apps. [App platform](app-platform.md)
 
-The status bar shows local time, Wi-Fi signal, and battery percentage when there is a reading. The Wi-Fi icon uses the measured signal strength when available. The simulator defaults to 100%. For a different reading in the ESP emulator, set `MINTLEY_SIM_BATTERY` when launching it. The ESP emulator inherits the launcher's UTC offset. The real-board gauge reader is behind the `trmnl-x-gauge` build feature and needs verification on the physical board. The preview updates the clock by the minute while awake.
+The status bar shows local time, Wi-Fi signal, and battery percentage when there is a reading. The Wi-Fi icon uses the measured signal strength when available. The simulator defaults to 100%. For a different reading in the ESP emulator, set `MINTLEY_SIM_BATTERY` when launching it. The ESP emulator inherits the launcher's UTC offset. The real-board gauge reader is behind the `trmnl-x` build feature and needs verification on the physical board. The preview updates the clock by the minute while awake.
 
 ## Mintley update service
 

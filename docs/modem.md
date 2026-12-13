@@ -28,13 +28,13 @@ take that long to notice a lost C5 link when there is no traffic.
 
 [Stock modem configuration](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/lib/trmnl_x/include/modem.h)
 and [initialization](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/lib/trmnl_x/src/modem.cpp#L24-L81)
-specify TX43, RX44, RTS1 and CTS2. [The UART driver](../src/drivers/esp/src/modem/uart.rs)
+specify TX43, RX44, RTS1 and CTS2. [The UART driver](../src/drivers/esp/modem/uart.rs)
 starts at 115200 baud and uses the volatile 5 Mbaud setting with RTS/CTS.
-[Panel power control](../src/drivers/esp/src/panel/power.rs) owns the shared
+[Panel power control](../src/drivers/esp/panel/power.rs) owns the shared
 expander and releases pins 4 and 5 for normal boot before asserting C5 enable
 on pin 6. Mintley does not install or update companion firmware.
 
-[The radio lifecycle](../src/drivers/esp/src/wifi.rs) keeps the C5 disabled
+[The radio lifecycle](../src/drivers/esp/wifi.rs) keeps the C5 disabled
 when idle, including after a scan with no active C5 connection. Light sleep
 defers during a busy transaction, then stops the S3 station and disables the
 C5. On wake only a previously requested connection resumes. Credentials
@@ -45,13 +45,13 @@ for the join. The driver does not erase existing C5 flash settings.
 
 ## HTTPS
 
-[The relay](../src/drivers/esp/src/modem/tunnel.rs) forwards one local TLS
+[The relay](../src/drivers/esp/modem/tunnel.rs) forwards one local TLS
 connection at a time through the C5 using
 [ESP-AT passive TCP receive](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/TCP-IP_AT_Commands.html).
 The stock archive's factory C5 image contains the required command names.
 This still needs a test against the firmware installed on the actual C5.
 
-[The existing HTTP client](../src/drivers/esp/src/http.rs) on the S3 retains
+[The existing HTTP client](../src/drivers/esp/http.rs) on the S3 retains
 the original Host header, certificate bundle and TLS hostname. The
 [ESP-IDF 5.5.2 TLS adapter](https://github.com/espressif/esp-idf/blob/v5.5.2/components/esp-tls/esp_tls_mbedtls.c#L879-L901)
 passes that name to mbedTLS. A listener bound only to IPv4 loopback on a
@@ -66,7 +66,7 @@ the S3 radio. Check the system clock before testing TLS.
 
 ## Validation
 
-Run `cargo test --locked -p mintley-drivers modem` to exercise literal SSIDs,
+Run `cargo test --locked modem` to exercise literal SSIDs,
 duplicate network selection, command escaping, host parsing and binary
 framing. A successful build or host test cannot confirm board wiring,
 radio performance, certificate validation on the actual device or current

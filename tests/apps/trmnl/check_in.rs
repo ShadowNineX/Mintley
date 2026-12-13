@@ -1,5 +1,5 @@
 use super::*;
-use mintley_core::status::BatteryReading;
+use crate::os::status::BatteryReading;
 
 #[test]
 fn reports_stock_measurements_in_volts_percent_and_dbm() {

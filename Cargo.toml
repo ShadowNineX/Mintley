@@ -1,22 +1,49 @@
+[package]
+name = "mintley"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+build = "src/ui/build.rs"
+
 [workspace]
-members = [
-    "src/apps/clock",
-    "src/apps/settings",
-    "src/apps/trmnl",
-    "src/drivers",
-    "src/os/core",
-    "src/os/session",
-    "src/ui",
-    "src/sdk/abi",
-    "src/sdk/rust",
-    "src/simulator",
-]
-exclude = ["src/apps/trmnl/esp", "src/drivers/esp", "src/firmware", "src/os/esp"]
+members = ["src/sdk", "src/apps/clock"]
+exclude = ["src/firmware"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 
-[workspace.dependencies]
+[features]
+default = ["desktop"]
+desktop = ["ui", "dep:minifb"]
+ui = ["dep:slint", "dep:slint-build"]
+
+[dependencies]
 embedded-graphics = "0.8.2"
+flate2 = "1.1.11"
+minifb = { version = "0.29.1", optional = true }
+mintley-sdk = { path = "src/sdk" }
+png = "0.18.1"
+serde_json = "1.0.157"
+slint = { version = "=1.19.1", optional = true, default-features = false, features = ["compat-1-2", "renderer-software", "libm", "unsafe-single-threaded"] }
+tinybmp = "0.7.0"
+
+[build-dependencies]
+slint-build = { version = "=1.19.1", optional = true, features = ["sdf-fonts"] }
+
+[[bin]]
+name = "mintley"
+path = "src/simulator/main.rs"
+required-features = ["desktop"]
+
+[[test]]
+name = "panel"
+path = "tests/ui/panel.rs"
+required-features = ["ui"]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

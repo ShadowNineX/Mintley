@@ -1,9 +1,10 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
-# The main task initializes Wi-Fi and handles firmware console commands.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# App provisioning uses the Rust gzip codec. Its Xtensa inflater alone needs >10 KiB.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 # The stock N16R8 module uses octal PSRAM. Keep large allocations off internal RAM.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y

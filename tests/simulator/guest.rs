@@ -8,22 +8,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mintley_core::{
+use mintley::os::session::Session;
+use mintley::os::{
     navigation::NavigationInput as Input,
     touch::{Gesture, Zone},
 };
-use mintley_session::Session;
-use mintley_ui::Screen;
+use mintley::ui::Screen;
 
 use crate::{emulator::Emulator, target::Target};
 
 #[test]
 #[ignore = "requires a built ESP image and esp-emu under Linux or WSL"]
 fn clock_in_firmware() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let relative = format!("target/esp32s3/clock-test-{}", std::process::id());
     let directory = root.join(&relative);
     fs::create_dir(&directory).unwrap();

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, suppress
+import gzip
 import hashlib
 import json
 import os
@@ -95,12 +96,12 @@ class Console:
         await self.send(command)
         await self.expect(PREFIX + response)
 
-    async def install(self, app_id, package):
+    async def install(self, app_id, package, expected="INSTALLED"):
         await self.command(f"~begin {app_id} {len(package)}", "RECEIVED 0")
         for offset in range(0, len(package), 64):
             chunk = package[offset : offset + 64]
             await self.command(f"~data {chunk.hex()}", f"RECEIVED {offset + len(chunk)}")
-        await self.command("~commit", "INSTALLED")
+        await self.command("~commit", expected)
 
     async def run(self, app_id, result):
         await self.command(f"~run {app_id}", "RUNNING")
@@ -164,7 +165,10 @@ async def smoke(sdk_example=None):
             state = Path(temp) / "nvs.bin"
             async with emulator(state, "install") as console:
                 await console.catalog("clock", request=False)
-                await console.install("demo", FIXTURES["healthy"])
+                await console.install("demo", gzip.compress(FIXTURES["healthy"], mtime=0))
+                # Reject corrupt and oversized replacements without losing the last commit.
+                await console.install("demo", gzip.compress(FIXTURES["trap"])[:-1], "REJECTED invalid")
+                await console.install("demo", gzip.compress(bytes(16 * 1024 + 1)), "REJECTED invalid")
                 for builtin in ("settings", "focus", "trmnl"):
                     await console.command(f"~uninstall {builtin}", "REJECTED protected")
                 await console.run("demo", "RESULT 42")
@@ -245,9 +249,10 @@ async def package_server(package):
             request = await reader.readline()
             while await reader.readline() not in (b"\r\n", b""):
                 pass
-            if request.startswith(b"GET /clock.wasm "):
-                writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(package)}\r\n".encode())
-                writer.write(b"Connection: close\r\n\r\n" + package)
+            if request.startswith((b"GET /clock.wasm ", b"GET /clock.wasm.gz ")):
+                body = gzip.compress(package, mtime=0) if b".gz " in request else package
+                writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n".encode())
+                writer.write(b"Connection: close\r\n\r\n" + body)
             else:
                 writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
@@ -301,6 +306,15 @@ async def smoke_ssh(clock_package=None):
         async with emulator(state, "ssh", "--ssh-port", port, "--ssh-key", f"{key}.pub") as console:
             await ready(console)
             await ssh("apps list", identity=wrong_key, code=255)
+            assert (await ssh("pwd")).strip() == b"/home"
+            assert (await ssh("cd /; pwd")).strip() == b"/"
+            assert b"ID=mintley" in await ssh("/bin/cat /etc/os-release")
+            assert b"clock" in await ssh("ls /usr/bin")
+            assert b"cat" in await ssh("ls /bin")
+            await ssh("echo sv > /etc/keyboard")
+            assert (await ssh("cat /etc/keyboard")).strip() == b"sv"
+            await ssh("echo denied > /bin/cat", code=2)
+            assert b"built-in" in await ssh("cat /bin/cat")
             assert b"settings [system] Settings" in await ssh("apps list")
             assert b"clock" in (await ssh("apps list")).splitlines()
             assert b"System apps cannot be removed" in await ssh("apps remove settings", code=1)
@@ -323,24 +337,33 @@ async def smoke_ssh(clock_package=None):
             fixture.write_bytes(FIXTURES["healthy"])
             await client(
                 "sftp", *common, "-P", port, "-i", str(key), "-b", "-", address,
-                data=f"put {fixture} hello.wasm\nget hello.wasm {downloaded}\n".encode(),
+                data=f"put {fixture} hello.wasm\nget /home/hello.wasm {downloaded}\nls /bin\nls /etc\nls /var\n".encode(),
             )
             assert downloaded.read_bytes() == FIXTURES["healthy"]
+            await client(
+                "sftp", *common, "-P", port, "-i", str(key), "-b", "-", address,
+                data=f"put {fixture} /bin/cat\n".encode(), code=1,
+            )
+            assert b"built-in" in await ssh("cat /bin/cat")
             assert b"Installed hello" in await ssh("apps install hello hello.wasm")
             await console.catalog("hello", request=False)
             assert b"App returned 42" in await ssh("apps run hello")
+            assert b"App returned 42" in await ssh("/usr/bin/hello")
+            assert b"App returned 42" in await ssh("hello")
 
         host_key = known_hosts.read_bytes()
         async with emulator(state, "ssh-restart", "--ssh-port", port, "--app-local-http") as console:
             await ready(console)
             assert b"App returned 42" in await ssh("apps run hello")
+            assert (await ssh("cat /etc/keyboard")).strip() == b"sv"
             assert await ssh("cat drafts/note.txt") == b"hello"
             assert b"Removed hello" in await ssh("apps remove hello")
+            assert b"hello" not in await ssh("ls /usr/bin")
             await console.catalog(request=False)
             if clock_package:
                 async with package_server(clock_package) as http_port:
                     install = f"apps install-url clock http://localhost:{http_port}/clock.wasm"
-                    assert b"Installed clock" in await ssh(install)
+                    assert b"Installed clock" in await ssh(install + ".gz")
                     await console.catalog("clock", request=False)
                     await console.command("~run clock", "RUNNING")
                     minute = await clock_minute(console)

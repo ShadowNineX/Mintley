@@ -1,5 +1,5 @@
 use super::*;
-use mintley_core::touch::{ChordGesture, Gesture, GestureRecognizer};
+use crate::os::touch::{ChordGesture, Gesture, GestureRecognizer};
 
 struct Touchbar(Iqs323, GestureRecognizer);
 
@@ -106,4 +106,35 @@ fn calibration_and_proximity_do_not_generate_touch_events() {
     assert_eq!(input.sample(50, [0x80, 0x0a, 0, 0, 0, 0]), [None, None]);
     assert_eq!(input.sample(700, [0, 0x15, 0, 0, 0, 0]), [None, None]);
     assert_eq!(input.sample(1000, sample(0, 0)), [None, None]);
+}
+
+#[test]
+fn no_sample_advances_hold_and_pending_tap_but_does_not_release() {
+    use crate::os::touch::Zone;
+    let mut stream = TouchStream::default();
+    let down = sample(1, 200);
+    let up = sample(0, 0);
+    stream.sample(0, Some(down));
+    assert_eq!(
+        stream.sample(700, None),
+        [None, Some(Gesture::Hold(Zone::Left))]
+    );
+    assert!(!stream.idle());
+    stream.sample(800, Some(up));
+    stream.sample(1000, Some(down));
+    stream.sample(1050, Some(up));
+    assert_eq!(stream.sample(1500, None)[0], Some(Gesture::Tap(Zone::Left)));
+}
+
+#[test]
+fn wake_contact_cannot_open_an_app_and_recovery_waits_for_release() {
+    let mut stream = TouchStream::default();
+    stream.wait_for_release();
+    assert_eq!(stream.sample(10, None), [None; 2]);
+    assert!(!stream.idle());
+    stream.sample(20, Some(sample(2, 1024)));
+    assert_eq!(stream.sample(800, None), [None; 2]);
+    stream.sample(810, Some(sample(0, 0)));
+    assert!(stream.idle());
+    assert_eq!(stream.sample(1200, None), [None; 2]);
 }
