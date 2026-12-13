@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use crate::os::keyboard::State;
 
 mod network;
+pub mod profile;
 pub use network::{Network, Phase};
 
 pub use crate::os::wire::Radio;
@@ -26,6 +27,7 @@ pub struct Item {
 }
 
 pub enum Report {
+    WifiSaved(bool),
     Power(Radio, bool, String),
     Reset(Radio),
     Entry(Radio, Item),
@@ -53,6 +55,11 @@ impl Report {
             _ => return None,
         };
         match words.next()? {
+            "SAVED" if radio == Radio::Wifi => match words.next()? {
+                "1" => Some(Self::WifiSaved(true)),
+                "0" => Some(Self::WifiSaved(false)),
+                _ => None,
+            },
             "POWER" => {
                 let text = words.next()?;
                 let (state, detail) = text.split_once(' ').unwrap_or((text, ""));
@@ -148,6 +155,7 @@ fn decode_label(hex: &str) -> Option<String> {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
+    ForgetWifi,
     Power(Radio, bool),
     Scan(Radio),
     Connect(Radio, String),
@@ -165,6 +173,7 @@ pub enum Command {
 impl Command {
     pub fn encode(self) -> String {
         match self {
+            Self::ForgetWifi => "!wf\n".into(),
             Self::Power(Radio::Wifi, enabled) => format!("!wp:{}\n", u8::from(enabled)),
             Self::Power(Radio::Ble, enabled) => format!("!bp:{}\n", u8::from(enabled)),
             Self::Scan(Radio::Wifi) => "!ws\n".into(),

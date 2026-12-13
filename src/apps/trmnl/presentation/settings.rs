@@ -26,6 +26,7 @@ enum Action {
     Background,
     Rotate(Rotation),
     Pair,
+    ConnectWifi,
 }
 
 struct Row {
@@ -122,7 +123,7 @@ impl Trmnl {
                     .map_or(0, |index| index + 1);
                 match page {
                     SettingsPage::Pairing => "^identity\n".into(),
-                    SettingsPage::Refresh if self.source == Source::Cloud => {
+                    SettingsPage::Refresh if self.source == Source::Cloud && self.wifi_online => {
                         self.account = AccountStatus::Loading;
                         self.focus = 0;
                         READ_SETTINGS.into()
@@ -139,6 +140,7 @@ impl Trmnl {
             Action::Fullscreen => format!("^fullscreen {}\n", u8::from(!self.fullscreen)),
             Action::Background => format!("^background {}\n", u8::from(!self.background)),
             Action::Rotate(rotation) => format!("^rotate {}\n", rotation.degrees()),
+            Action::ConnectWifi => return Navigation::ConnectWifi,
             Action::Pair => {
                 self.pairing = Pairing::Connecting;
                 self.focus = 0;
@@ -177,6 +179,7 @@ impl Trmnl {
 
     fn rows(&self) -> Vec<Row> {
         use Action::Open;
+        let connect = || Row::new("Connect to Wi-Fi", "", Action::ConnectWifi);
         match self.page {
             SettingsPage::Menu => {
                 let mut rows = vec![
@@ -226,6 +229,9 @@ impl Trmnl {
                     )
                 })
                 .collect(),
+            SettingsPage::Refresh if self.source == Source::Cloud && !self.wifi_online => {
+                vec![connect()]
+            }
             SettingsPage::Refresh if self.source != Source::Custom => REFRESH_PRESETS
                 .into_iter()
                 .map(|seconds| {
@@ -249,12 +255,16 @@ impl Trmnl {
                 })
                 .collect(),
             SettingsPage::Pairing => vec![
-                Row::new(
-                    "Pair with website",
-                    "",
-                    (self.mac.is_some() && self.pairing != Pairing::Connecting)
-                        .then_some(Action::Pair),
-                ),
+                if !self.wifi_online {
+                    connect()
+                } else {
+                    Row::new(
+                        "Pair with website",
+                        "",
+                        (self.mac.is_some() && self.pairing != Pairing::Connecting)
+                            .then_some(Action::Pair),
+                    )
+                },
                 Row::new(
                     "Device MAC address",
                     self.mac.as_deref().unwrap_or("Unavailable"),
@@ -271,6 +281,9 @@ impl Trmnl {
                     None,
                 ),
             ],
+            SettingsPage::Device if self.source == Source::Cloud && !self.wifi_online => {
+                vec![connect()]
+            }
             SettingsPage::Device => self.device.as_ref().map_or_else(Vec::new, |device| {
                 vec![
                     Row::new("Device name", &device.name, None),
@@ -301,6 +314,14 @@ impl Trmnl {
             SettingsPage::Device => ("Device information", "TRMNL account"),
         };
         let (status, empty) = match (self.page, self.source, self.account) {
+            (SettingsPage::Pairing, _, _) if !self.wifi_online => {
+                ("Connect to Wi-Fi to pair with the website.", "")
+            }
+            (SettingsPage::Refresh | SettingsPage::Device, Source::Cloud, _)
+                if !self.wifi_online =>
+            {
+                ("Connect to Wi-Fi to sync with TRMNL.", "")
+            }
             (SettingsPage::Pairing, _, _) => (
                 match self.pairing {
                     Pairing::Ready => "Select Pair with website to retrieve your Friendly ID.",
@@ -326,6 +347,7 @@ impl Trmnl {
             }
             (_, _, AccountStatus::Loading) => ("Loading…", ""),
             (_, _, AccountStatus::Saved) => ("Saved", ""),
+            (_, _, AccountStatus::Offline) => ("Connect to Wi-Fi to sync with TRMNL.", ""),
             (_, _, AccountStatus::Failed) => ("Couldn’t confirm the change. Try again.", ""),
             _ => ("", ""),
         };

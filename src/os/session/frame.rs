@@ -31,7 +31,16 @@ impl Session {
         self.presented = Some(visible);
         self.dirty = false;
         let screen = match self.layer {
-            Layer::Settings => Screen::Settings(self.settings.view()),
+            Layer::Settings => {
+                let mut view = self.settings.view();
+                if self.wifi_caller.is_some()
+                    && !self.typing()
+                    && let Some(back) = view.controls.first_mut()
+                {
+                    back.label = "Back to app".into();
+                }
+                Screen::Settings(view)
+            }
             Layer::ConfirmFlash => Screen::App(AppView {
                 title: "Enter flash mode?".into(),
                 message: "Mintley will restart into the USB bootloader. Your files stay on the device.",

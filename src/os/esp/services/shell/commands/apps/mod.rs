@@ -14,7 +14,7 @@ use crate::os::packages::download;
 
 #[cfg(feature = "trmnl-x")]
 fn download(url: &str) -> Result<Vec<u8>, Failure> {
-    crate::drivers::http::download(url.into(), MAX_MODULE_BYTES, |_| false)
+    crate::os::network::download(url.into(), MAX_MODULE_BYTES, |_| false)
         .map_err(|_| Failure::Download)
 }
 
@@ -29,6 +29,13 @@ pub(in crate::os) fn take_apps_changed() -> bool {
 }
 
 fn run(session: &Session, args: &[&CStr], output: &mut dyn Write) -> c_int {
+    if matches!(args, [cmd, _, _] if *cmd == c"install-url") && !crate::os::network::online() {
+        let _ = writeln!(
+            output,
+            "Connect to Wi-Fi before downloading apps. Use wifi scan or Settings."
+        );
+        return 1;
+    }
     let result = manage(session, args);
     let (message, code) = match result {
         Ok(Some(message)) => (message, 0),

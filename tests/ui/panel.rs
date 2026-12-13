@@ -256,10 +256,35 @@ fn panel_renders_focus_and_keyboard_text() {
         capture: Some(vec![255; (WIDTH * HEIGHT) as usize]),
         ..PanelProbe::default()
     };
-    let mut wireless = mintley::apps::settings::Settings::default();
-    wireless.open();
-    panel.render_settings(&mut menu, wireless.view()).unwrap();
+    use mintley::os::{navigation::NavigationInput, session::Session, wire};
+    let mut session = Session::default();
+    let _ = session.input(NavigationInput::Connectivity);
+    let wire::Report::Resources(snapshot) =
+        wire::decode_report("MINTLEY RESOURCES 131072 262144 5242880 8388608 6291456 9437184")
+            .unwrap()
+    else {
+        panic!()
+    };
+    session.resources(snapshot);
+    let mintley::ui::Screen::Settings(view) = session.next_frame(Duration::ZERO).unwrap().screen
+    else {
+        panic!()
+    };
+    panel.render_settings(&mut menu, view).unwrap();
     let frame = menu.capture.unwrap();
+    // All three measurements fit the header with room before the elision boundary.
+    let header = &frame[175 * WIDTH as usize..238 * WIDTH as usize];
+    let right = header
+        .as_chunks::<{ WIDTH as usize }>()
+        .0
+        .iter()
+        .filter_map(|line| line.iter().rposition(|&pixel| pixel < 144))
+        .max()
+        .unwrap();
+    assert!(
+        (1050..1700).contains(&right),
+        "resource header ends at {right}"
+    );
     let row = &frame[320 * WIDTH as usize..321 * WIDTH as usize];
     assert!(row[136] < 48);
     assert!(row[930..942].iter().all(|&pixel| pixel > 160));

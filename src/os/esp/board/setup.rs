@@ -1,8 +1,9 @@
 //! Optional local provisioning. The OS never waits for a USB handshake.
 use super::{Board, ssh};
-use crate::drivers::{nvs::Nvs, usb::Console};
+use crate::drivers::system;
+use crate::drivers::usb::Console;
+use crate::os::Preferences;
 use crate::os::services::usb_shell;
-use esp_idf_sys as sys;
 
 pub(super) const MIN_EPOCH_MS: u64 = 946_684_800_000;
 
@@ -15,8 +16,8 @@ pub(super) struct Setup {
 
 impl Setup {
     pub fn open() -> Self {
-        let offset = Nvs::open(c"mintley")
-            .and_then(|nvs| nvs.read_u32(c"utc_offset"))
+        let offset = Preferences::open("mintley")
+            .and_then(|nvs| nvs.key("utc_offset").get::<u32>())
             .ok()
             .flatten()
             .map(|value| value as i16)
@@ -103,15 +104,12 @@ fn set_time(line: &str) -> Option<i16> {
         .parse::<i16>()
         .ok()
         .filter(|v| (-720..=840).contains(v))?;
-    let time = sys::timeval {
-        tv_sec: (ms / 1000) as _,
-        tv_usec: ((ms % 1000) * 1000) as _,
-    };
-    if unsafe { sys::settimeofday(&time, core::ptr::null()) } != 0 {
-        return None;
-    }
-    if let Ok(nvs) = Nvs::open(c"mintley") {
-        let _ = nvs.write_u32(c"utc_offset", offset as u32);
+    system::set_time(ms).ok()?;
+    if Preferences::open("mintley")
+        .and_then(|prefs| prefs.key("utc_offset").set(offset as u32))
+        .is_err()
+    {
+        eprintln!("UTC offset changed until restart only");
     }
     Some(offset)
 }

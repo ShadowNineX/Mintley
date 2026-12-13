@@ -159,6 +159,10 @@ async def check_password(console, ssid, passphrase, swedish):
 
 async def check_settings(console, connected, disconnected, profile):
     await console.wait(["MINTLEY", "READY"])
+    await console.send("?")
+    stats = await console.wait(["MINTLEY", "RESOURCES"])
+    ram, ram_total, psram, psram_total, free, total = map(int, stats[2:])
+    assert 0 < ram <= ram_total and 0 <= psram <= psram_total and 0 < free <= total
     passphrase = DEMO_PASSPHRASES.get(profile)
 
     await console.send("!ws")
@@ -176,8 +180,13 @@ async def check_settings(console, connected, disconnected, profile):
     else:
         await console.send(f"!wc:{wifi[4]}:")
     await console.state("WIFI", "connected")
+    await console.wait(["MINTLEY", "RADIO", "WIFI", "SAVED", "1"])
     await console.send("!wd")
     await console.state("WIFI", "idle")
+    # A failed attempt must not replace the only working profile. The AP
+    # above is the only one available in this disposable emulator.
+    await console.send(f"!wc:{b'absent-network'.hex()}:")
+    await console.state("WIFI", "error")
 
     await console.send("!bs")
     await console.state("BLE", "scanning")
@@ -213,9 +222,8 @@ async def check_settings(console, connected, disconnected, profile):
     await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
     await console.send("!wp:1")
     await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "on"])
-    await console.send("!ws")
-    await console.state("WIFI", "ready")
-    print("Both radio switches blocked scans while off and scanned again after restart.")
+    await console.state("WIFI", "connected")
+    print("Both radio switches blocked scans while off. Wi-Fi reconnected when enabled.")
 
 
 @asynccontextmanager
@@ -259,18 +267,39 @@ async def run_smoke(port, connected, disconnected, profile):
         wifi_args = [profile] if profile else []
         async with emulator(state, "--ble-hci", f"tcp:127.0.0.1:{port}", *wifi_args) as console:
             await check_settings(console, connected, disconnected, profile)
-        if profile == "--swedish-wifi":
-            async with emulator(state, profile) as console:
-                await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "on"])
-                await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
-                await console.wait(["MINTLEY", "READY"])
+        async with emulator(state, *wifi_args) as console:
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "on"])
+            await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "SAVED", "1"])
+            await console.wait(["MINTLEY", "READY"])
+            if not any(line.startswith("MINTLEY RADIO WIFI STATE connected") for line in console.recent):
+                await console.state("WIFI", "connected")
+            if profile == "--swedish-wifi":
                 await console.send(f"!wk:{SSID.hex()}")
                 await console.keyboard("lower", 0, "sv", focus=12)
                 await console.send("!ka:54")
                 await console.keyboard("lower", 0, "us", focus=54)
                 await console.send("!kx")
                 await console.wait(["MINTLEY", "KEYBOARD", "CLOSED"])
-            print("Swedish layout persisted across restart with an empty password field.")
+                print("Swedish layout persisted across restart with an empty password field.")
+            await console.send("!wp:0")
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "off"])
+        async with emulator(state, *wifi_args) as console:
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "off"])
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "SAVED", "1"])
+            await console.wait(["MINTLEY", "READY"])
+            assert not any("WIFI STATE connecting" in line for line in console.recent)
+            await console.send("!wp:1")
+            await console.state("WIFI", "connected")
+            await console.send("!wf")
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "SAVED", "0"])
+        async with emulator(state, *wifi_args) as console:
+            await console.wait(["MINTLEY", "RADIO", "WIFI", "SAVED", "0"])
+            await console.wait(["MINTLEY", "READY"])
+            await console.send("!ws")
+            await console.state("WIFI", "ready")
+            assert not any("WIFI STATE connected" in line for line in console.recent)
+        print("RAM and storage, saved Wi-Fi, radio power and forgetting passed across restarts.")
     wifi_label = "WPA2 Wi-Fi" if profile else "Open Wi-Fi"
     if profile == "--swedish-wifi":
         wifi_label += " with UTF-8 password input"

@@ -1,17 +1,17 @@
-use std::ffi::CStr;
+use std::io;
 
-use crate::drivers::{EspError, nvs::Nvs};
+use crate::os::Preferences;
 use mintley::apps::trmnl::wire::Source;
 use mintley::os::display::Rotation;
 
-const SOURCE_KEY: &CStr = c"trmnl_source";
-const INTERVAL_KEY: &CStr = c"trmnl_local";
-const FULLSCREEN_KEY: &CStr = c"trmnl_full";
-const BACKGROUND_KEY: &CStr = c"trmnl_bg";
-const ROTATION_KEY: &CStr = c"trmnl_rot";
+const SOURCE_KEY: &str = "trmnl_source";
+const INTERVAL_KEY: &str = "trmnl_local";
+const FULLSCREEN_KEY: &str = "trmnl_full";
+const BACKGROUND_KEY: &str = "trmnl_bg";
+const ROTATION_KEY: &str = "trmnl_rot";
 
 pub(super) struct TrmnlPreferences {
-    store: Option<Nvs>,
+    store: Option<Preferences>,
     pub(super) source: Source,
     pub(super) local_seconds: u32,
     pub(super) fullscreen: bool,
@@ -22,23 +22,26 @@ pub(super) struct TrmnlPreferences {
 impl TrmnlPreferences {
     pub(super) fn open() -> Self {
         // These keys are kept in the existing namespace across firmware updates.
-        let store = Nvs::open(c"mintley").ok();
-        let (source, local_seconds, fullscreen) = if let Some(store) = &store {
-            (
-                store.read_u8(SOURCE_KEY).ok().flatten().unwrap_or(0),
-                store.read_u32(INTERVAL_KEY).ok().flatten().unwrap_or(900),
-                store.read_u8(FULLSCREEN_KEY).ok().flatten().unwrap_or(0),
-            )
-        } else {
-            (0, 900, 0)
+        let store = Preferences::open("mintley").ok();
+        let byte = |key| {
+            store
+                .as_ref()
+                .and_then(|store| store.key(key).get::<u8>().ok().flatten())
         };
-        let background = store
+        let source = byte(SOURCE_KEY).unwrap_or_default();
+        let local_seconds = store
             .as_ref()
-            .and_then(|store| store.read_u8(BACKGROUND_KEY).ok().flatten())
-            == Some(1);
-        let rotation = store
-            .as_ref()
-            .and_then(|store| store.read_u8(ROTATION_KEY).ok().flatten())
+            .and_then(|store| store.key(INTERVAL_KEY).get::<u32>().ok().flatten())
+            .unwrap_or(900);
+        let flag = |name| {
+            store
+                .as_ref()
+                .and_then(|store| store.key(name).get::<bool>().ok().flatten())
+                .unwrap_or_default()
+        };
+        let fullscreen = flag(FULLSCREEN_KEY);
+        let background = flag(BACKGROUND_KEY);
+        let rotation = byte(ROTATION_KEY)
             .and_then(|index| Rotation::ALL.get(usize::from(index)).copied())
             .unwrap_or_default();
         Self {
@@ -48,49 +51,42 @@ impl TrmnlPreferences {
                 .copied()
                 .unwrap_or_default(),
             local_seconds: local_seconds.clamp(300, 86400),
-            fullscreen: fullscreen != 0,
+            fullscreen,
             background,
             rotation,
         }
     }
 
-    pub(super) fn save_source(&mut self, source: Source) -> Result<(), EspError> {
-        if let Some(store) = &self.store {
-            let index = Source::ALL.iter().position(|&item| item == source).unwrap();
-            store.write_u8(SOURCE_KEY, index as u8)?;
-        }
+    fn store(&self) -> io::Result<&Preferences> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| io::Error::other("TRMNL settings unavailable"))
+    }
+
+    pub(super) fn save_source(&mut self, source: Source) -> io::Result<()> {
+        let index = Source::ALL.iter().position(|&item| item == source).unwrap();
+        self.store()?.key(SOURCE_KEY).set(index as u8)?;
         self.source = source;
         Ok(())
     }
 
-    pub(super) fn save_interval(&mut self, seconds: u32) -> Result<(), EspError> {
-        if let Some(store) = &self.store {
-            store.write_u32(INTERVAL_KEY, seconds)?;
-        }
-        self.local_seconds = seconds;
+    pub(super) fn save_interval(&mut self, seconds: u32) -> io::Result<()> {
+        self.local_seconds = self.store()?.key(INTERVAL_KEY).set(seconds)?;
         Ok(())
     }
 
-    pub(super) fn save_fullscreen(&mut self, fullscreen: bool) -> Result<(), EspError> {
-        if let Some(store) = &self.store {
-            store.write_u8(FULLSCREEN_KEY, u8::from(fullscreen))?;
-        }
-        self.fullscreen = fullscreen;
+    pub(super) fn save_fullscreen(&mut self, fullscreen: bool) -> io::Result<()> {
+        self.fullscreen = self.store()?.key(FULLSCREEN_KEY).set(fullscreen)?;
         Ok(())
     }
 
-    pub(super) fn save_background(&mut self, enabled: bool) -> Result<(), EspError> {
-        if let Some(store) = &self.store {
-            store.write_u8(BACKGROUND_KEY, u8::from(enabled))?;
-        }
-        self.background = enabled;
+    pub(super) fn save_background(&mut self, enabled: bool) -> io::Result<()> {
+        self.background = self.store()?.key(BACKGROUND_KEY).set(enabled)?;
         Ok(())
     }
 
-    pub(super) fn save_rotation(&mut self, rotation: Rotation) -> Result<(), EspError> {
-        if let Some(store) = &self.store {
-            store.write_u8(ROTATION_KEY, rotation as u8)?;
-        }
+    pub(super) fn save_rotation(&mut self, rotation: Rotation) -> io::Result<()> {
+        self.store()?.key(ROTATION_KEY).set(rotation as u8)?;
         self.rotation = rotation;
         Ok(())
     }

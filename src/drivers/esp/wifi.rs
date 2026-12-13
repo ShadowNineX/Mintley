@@ -23,6 +23,11 @@ static ONLINE: AtomicBool = AtomicBool::new(false);
 /// Requests on either radio must finish before the board can power it down.
 pub(crate) static TRANSFERS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
+#[cfg(not(feature = "trmnl-x"))]
+pub fn station_requested() -> bool {
+    WANTED.load(SeqCst)
+}
+
 pub fn online() -> bool {
     #[cfg(feature = "trmnl-x")]
     if modem::online() {
@@ -284,7 +289,8 @@ fn join_c5(command: Vec<u8>) -> Result<(), EspError> {
     result
 }
 
-pub fn connect(ssid: &[u8], password: &[u8]) -> Result<(), EspError> {
+/// Return the selected radio so the OS can restore a C5 association before any scan.
+pub fn connect(ssid: &[u8], password: &[u8], prefer_c5: bool) -> Result<bool, EspError> {
     let mut station = sys::wifi_sta_config_t::default();
     if ssid.is_empty()
         || ssid.len() > station.ssid.len()
@@ -305,15 +311,22 @@ pub fn connect(ssid: &[u8], password: &[u8]) -> Result<(), EspError> {
         if JOINING.load(SeqCst) || leaving_c5() || modem::online() {
             return Err(modem::busy());
         }
-        if modem::prefer_c5(ssid, !password.is_empty())? {
+        if prefer_c5 || modem::prefer_c5(ssid, !password.is_empty())? {
             let command = mintley::drivers::modem::join_command(ssid, password)
                 .ok_or_else(EspError::from_infallible::<{ sys::ESP_ERR_INVALID_ARG as i32 }>)?;
-            return join_c5(command);
+            return join_c5(command).map(|()| true);
         }
         start_s3()?;
     }
     #[cfg(not(feature = "trmnl-x"))]
-    start_s3()?;
+    {
+        if prefer_c5 {
+            return Err(EspError::from_infallible::<
+                { sys::ESP_ERR_NOT_SUPPORTED as i32 },
+            >());
+        }
+        start_s3()?;
+    }
     station.ssid[..ssid.len()].copy_from_slice(ssid);
     station.password[..password.len()].copy_from_slice(password);
     station.threshold.authmode = if password.is_empty() {
@@ -328,7 +341,7 @@ pub fn connect(ssid: &[u8], password: &[u8]) -> Result<(), EspError> {
     EspError::convert(unsafe {
         sys::esp_wifi_set_config(sys::wifi_interface_t_WIFI_IF_STA, &mut config)
     })?;
-    join_s3()
+    join_s3().map(|()| false)
 }
 
 fn join_s3() -> Result<(), EspError> {

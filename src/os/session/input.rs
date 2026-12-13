@@ -201,6 +201,15 @@ impl Session {
         Effect::None
     }
 
+    /// Wi-Fi is a system destination. Leave the caller's page and selection
+    /// intact, and let the user decide when to return, even after connecting.
+    fn open_wifi(&mut self) -> Effect {
+        self.wifi_caller = Some(self.layer);
+        self.layer = Layer::Settings;
+        self.settings.open_wifi();
+        Effect::None
+    }
+
     fn settings_input(&mut self, input: Input) -> Effect {
         self.dirty = true;
         match self.settings.input(input) {
@@ -213,11 +222,20 @@ impl Session {
             SettingsNav::Command(command) => return Effect::Radio(command),
             SettingsNav::Open(_) | SettingsNav::None => {}
         }
+        if self.settings.at_root()
+            && let Some(caller) = self.wifi_caller.take()
+        {
+            self.layer = caller;
+            if caller == Layer::TrmnlSettings && self.status.wifi_online() {
+                return Effect::Trmnl(crate::apps::trmnl::wire::READ_SETTINGS.into());
+            }
+        }
         Effect::None
     }
 
     fn player_input(&mut self, input: Input, origin: Origin) -> Effect {
         match self.trmnl.player_input(input) {
+            PlayerNav::ConnectWifi => self.open_wifi(),
             PlayerNav::Back => {
                 self.scene = origin.scene();
                 Effect::Trmnl(self.trmnl.close().into())
@@ -238,6 +256,7 @@ impl Session {
     fn preferences_input(&mut self, input: Input) -> Effect {
         self.dirty = true;
         match self.trmnl.settings_input(input) {
+            PlayerNav::ConnectWifi => self.open_wifi(),
             PlayerNav::Back if matches!(self.scene, Scene::Player(_)) => {
                 self.layer = Layer::Foreground;
                 Effect::Trmnl(self.trmnl.open().into())

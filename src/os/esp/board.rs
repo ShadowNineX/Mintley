@@ -4,7 +4,7 @@ mod suspend;
 mod touch;
 
 use super::{
-    app_runtime::{AppHost, BundledApp, store},
+    app_runtime::{AppHost, BundledApp},
     services::{radio::Radio, reboot, shell, ssh},
     storage::FlashStorage,
 };
@@ -59,7 +59,7 @@ impl Board {
     fn reports(&mut self, elapsed: Duration) {
         for line in reports::drain() {
             if let Some(report) = settings::Report::from_line(&line) {
-                super::services::radio::console::observe(&report);
+                self.radio.observe(&report);
                 self.session.radio(report);
             } else if let Some(report) = apps::decode_report(&line) {
                 self.session.app(report);
@@ -139,17 +139,16 @@ impl Board {
             }
         }
         self.reports(elapsed);
+        if self.session.take_resource_request() {
+            self.session.resources(super::services::resources());
+        }
         Ok(())
     }
 }
 
 pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
-    // Refuse to initialize NVS or format storage with a stock or emulator layout.
-    if store::data_partition()?.address != 0x610000 {
-        return Err(io::Error::other("expected Mintley TRMNL X data partition").into());
-    }
-    println!("MINTLEY X storage layout verified");
     let device = Device::boot(FlashStorage::open()?)?;
+    println!("MINTLEY X storage layout verified");
     let apps = AppHost::open(bundled_apps);
     println!(
         "MINTLEY X storage ready, {} installed apps",
@@ -221,7 +220,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
                 if requested == Some(reboot::Mode::Normal) {
                     panel.power_down()?;
                     thread::sleep(Duration::from_millis(100));
-                    unsafe { esp_idf_sys::esp_restart() }
+                    reboot::restart()
                 }
                 board.session.set_asleep(false);
                 board.session.flash_mode_feedback(true);

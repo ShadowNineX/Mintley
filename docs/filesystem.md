@@ -50,7 +50,12 @@ When connected, `wifi status` prints the [same signal reading and bar count](mod
 | Choose result 1 | `wifi connect 1` | `bluetooth connect 1` |
 | Check the result | `wifi status` | `bluetooth status` |
 | Leave a connection | `wifi disconnect` | `bluetooth disconnect` |
+| Forget saved network | `wifi forget` | — |
 | Disable across restarts | `wifi off` | `bluetooth off` |
+
+After a successful join from Settings or USB, Mintley remembers one network and its password. A failed join leaves the previous profile intact. `wifi disconnect` ends the current session. Booting with Wi-Fi on or switching Wi-Fi back on retries the saved connection. **Settings → Wi-Fi → Forget saved network** asks for a second selection. `wifi forget` works immediately. Both stop automatic reconnection on startup without disconnecting the current session.
+
+The profile is in [private, unencrypted settings](services.md), outside shell and SFTP paths. Protect the device and simulator state files accordingly.
 
 Use the USB terminal to change the Wi-Fi link. You can also use `wifi connect "My Network"`. Wait for the hidden prompt before entering a passphrase. Never put it on the command line. Enter a blank line for an open network, or press Ctrl+C to cancel. A known open network connects directly. A connection can finish asynchronously, so check status after a few seconds. To protect an SSH session, Mintley refuses to switch, disconnect or disable Wi-Fi while its SSH server is running. Use `exit` and then `~ssh-stop` at the raw USB console, followed by `~shell`. Bluetooth commands control BLE, including connections to connectable peripherals.
 

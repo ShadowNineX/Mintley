@@ -36,7 +36,7 @@ fn state(kind: Kind) -> &'static Mutex<State> {
     }
 }
 
-pub(in crate::os) fn observe(report: &Report) {
+pub(super) fn observe(report: &Report) {
     let kind = match report {
         Report::Power(k, ..) | Report::Reset(k) | Report::Status(k, ..) | Report::Entry(k, _) => *k,
         _ => return,
@@ -81,6 +81,7 @@ impl Drop for Password {
 }
 
 pub(in crate::os) enum Action {
+    Forget(std::sync::mpsc::Sender<bool>),
     Power(bool),
     Scan,
     Disconnect,
@@ -95,6 +96,32 @@ struct Request {
 }
 
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
+
+fn queue(kind: Kind, action: Action) -> bool {
+    let mut pending = PENDING.lock().unwrap();
+    if pending.is_some() {
+        return false;
+    }
+    *pending = Some(Request {
+        kind,
+        action,
+        expires: Instant::now() + Duration::from_secs(5),
+    });
+    true
+}
+
+pub(in crate::os) fn forget_wifi(out: &mut dyn Write) -> i32 {
+    let (send, receive) = std::sync::mpsc::channel();
+    if queue(Kind::Wifi, Action::Forget(send))
+        && receive.recv_timeout(Duration::from_secs(5)) == Ok(true)
+    {
+        return i32::from(
+            writeln!(out, "Saved network cleared. Current connection unchanged.").is_err(),
+        );
+    }
+    let _ = writeln!(out, "Could not forget the network. Try again.");
+    1
+}
 
 pub(in crate::os) fn common(kind: Kind, args: &[&CStr], out: &mut dyn Write) -> Option<i32> {
     let name = match args {
@@ -118,7 +145,7 @@ impl Radio {
         #[cfg(not(feature = "trmnl-x"))]
         for line in crate::drivers::reports::drain() {
             if let Some(report) = Report::from_line(&line) {
-                observe(&report);
+                self.observe(&report);
             }
         }
         let Some(request) = PENDING.lock().unwrap().take() else {
@@ -129,6 +156,10 @@ impl Radio {
         }
         let kind = request.kind;
         let command = match request.action {
+            Action::Forget(reply) => {
+                let _ = reply.send(self.forget_wifi());
+                return;
+            }
             Action::Power(on) => Command::Power(kind, on),
             Action::Scan => Command::Scan(kind),
             Action::Disconnect => Command::Disconnect(kind),
@@ -240,17 +271,9 @@ pub(in crate::os) fn submit(kind: Kind, action: Action, out: &mut dyn Write) -> 
         }
         snapshot.version
     };
-    {
-        let mut pending = PENDING.lock().unwrap();
-        if pending.is_some() {
-            let _ = writeln!(out, "Radio busy. Try again.");
-            return 1;
-        }
-        *pending = Some(Request {
-            kind,
-            action,
-            expires: start + Duration::from_secs(5),
-        });
+    if !queue(kind, action) {
+        let _ = writeln!(out, "Radio busy. Try again.");
+        return 1;
     }
     // Only the calling shell waits. A connection can take longer and reports
     // its final result through status, just as it does in Settings.

@@ -8,6 +8,7 @@ Start with the behavior you want to change. The desktop executable boots the ESP
 | Home cards, app catalog or paging | [Launcher](../src/os/session/launcher.rs) | `cargo test os::session` |
 | What redraws and when | [Frame selection](../src/os/session/frame.rs) and [compositor](../src/ui/compositor.rs) | `cargo test --test panel` |
 | Wireless selection and rows | [Settings](../src/apps/settings/mod.rs) and [view](../src/apps/settings/view.rs) | `cargo test apps::settings` |
+| Storage, networking and capacity | [Built-in app services](services.md) | `cargo test os::preferences` and `cargo test os::session` |
 | Playlist settings | [TRMNL rows and actions](../src/apps/trmnl/presentation/settings.rs) | `cargo test trmnl` |
 | Device input and sampling | [ESP event loop](../src/os/esp/mod.rs) and [service monitor](../src/os/background.rs) | `cargo test os::`, then build and boot the guest |
 | A removable app | [Clock](../src/apps/clock/src/lib.rs) and the [Rust SDK](../src/sdk/src/lib.rs) | [Build and install an app](app-platform.md) |

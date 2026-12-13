@@ -1,5 +1,6 @@
 //! A shell worker requests a reset. Only the OS loop may perform one, after
 //! the terminal has flushed its response and other transports have drained.
+pub(in crate::os) use crate::drivers::system::restart;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

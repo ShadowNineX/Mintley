@@ -18,17 +18,18 @@ pub mod nvs;
 #[cfg(feature = "trmnl-x")]
 pub mod panel;
 pub mod reports;
+pub mod resources;
+pub mod system;
 #[cfg(not(feature = "trmnl-x"))]
 pub mod touchbar;
 #[cfg(not(feature = "trmnl-x"))]
 pub mod uart;
 #[cfg(feature = "trmnl-x")]
 pub mod usb;
+pub mod volume;
 pub mod wifi;
 
 use std::fmt;
-
-pub use esp_idf_sys::EspError;
 
 /// The emulator forwards service reports over its console. The physical board
 /// consumes them on the UI task, never on the C5's UART.

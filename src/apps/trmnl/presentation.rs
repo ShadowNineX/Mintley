@@ -19,6 +19,7 @@ pub enum Navigation {
     None,
     Back,
     Settings,
+    ConnectWifi,
     Command(String),
 }
 
@@ -27,6 +28,7 @@ pub struct Trmnl {
     frame: Option<Frame>,
     incoming: Option<Incoming>,
     status: Status,
+    wifi_online: bool,
     source: Source,
     local_seconds: Option<u32>,
     fullscreen: bool,
@@ -48,7 +50,21 @@ impl Trmnl {
     }
 
     pub fn fullscreen(&self) -> bool {
-        self.fullscreen
+        self.fullscreen && !self.needs_wifi()
+    }
+
+    fn needs_wifi(&self) -> bool {
+        self.source.requires_wifi() && !self.wifi_online
+    }
+
+    pub fn set_wifi_online(&mut self, online: bool) {
+        if self.wifi_online != online {
+            self.wifi_online = online;
+            if online && self.pairing == Pairing::Offline {
+                self.pairing = Pairing::Ready;
+            }
+            self.repair_focus();
+        }
     }
 
     pub fn update(&mut self, report: Report) -> bool {
@@ -135,6 +151,9 @@ impl Trmnl {
         match shortcut {
             Shortcut::Touch(Zone::Left) | Shortcut::Back => Navigation::Back,
             Shortcut::Touch(Zone::Right) | Shortcut::Connectivity => Navigation::Settings,
+            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.needs_wifi() => {
+                Navigation::ConnectWifi
+            }
             Shortcut::Select | Shortcut::Touch(Zone::Center) => Navigation::Command(NEXT.into()),
             _ => Navigation::None,
         }
@@ -147,7 +166,9 @@ impl Trmnl {
     pub fn view(&self, back: &'static str) -> AppView<'_> {
         AppView {
             title: "TRMNL".into(),
-            message: if self.source == Source::Cloud && self.status == Status::Setup {
+            message: if self.needs_wifi() {
+                "Connect to Wi-Fi to load your playlist."
+            } else if self.source == Source::Cloud && self.status == Status::Setup {
                 "Open Settings to pair this player with TRMNL."
             } else {
                 self.status.message()
@@ -156,8 +177,16 @@ impl Trmnl {
                 .frame
                 .as_ref()
                 .map(|frame| frame.bitmap().rotated(self.rotation)),
-            fullscreen: self.fullscreen,
-            controls: [back, "Next", "Settings"],
+            fullscreen: self.fullscreen(),
+            controls: [
+                back,
+                if self.needs_wifi() {
+                    "Connect to Wi-Fi"
+                } else {
+                    "Next"
+                },
+                "Settings",
+            ],
         }
     }
 }

@@ -6,7 +6,7 @@ pub(super) mod store;
 mod wasm;
 
 use self::store::AppStore;
-use crate::drivers::nvs::Nvs;
+use crate::os::Preferences;
 use mintley::os::app_ui;
 
 pub(super) fn run_background(image: &[u8]) -> Result<i32, Failure> {
@@ -71,9 +71,14 @@ impl AppHost {
     }
 
     fn provision_bundled_apps(&self, packages: &[BundledApp<'_>]) -> Result<(), Failure> {
-        let nvs = Nvs::open(c"mintley").map_err(|_| Failure::Storage)?;
-        let key = c"bundled_apps";
-        if nvs.read_u8(key).map_err(|_| Failure::Storage)?.is_some() {
+        let prefs = Preferences::open("mintley").map_err(|_| Failure::Storage)?;
+        let key = "bundled_apps";
+        if prefs
+            .key(key)
+            .get::<u8>()
+            .map_err(|_| Failure::Storage)?
+            .is_some()
+        {
             return Ok(());
         }
         let store = self.store()?;
@@ -83,7 +88,11 @@ impl AppHost {
                 store.install(id, package.wasm)?;
             }
         }
-        nvs.write_u8(key, 1).map_err(|_| Failure::Storage)
+        prefs
+            .key(key)
+            .set(1u8)
+            .map(|_| ())
+            .map_err(|_| Failure::Storage)
     }
 
     #[cfg(not(feature = "trmnl-x"))]

@@ -94,7 +94,7 @@ pub(super) fn provision(key_line: &str) -> io::Result<()> {
     {
         return Err(io::Error::other("Invalid public key"));
     }
-    super::app_store::mount_data().map_err(|error| io::Error::other(error.to_string()))?;
+    super::storage::mount_data().map_err(|error| io::Error::other(error.to_string()))?;
     fs::create_dir_all(KEY_DIR)?;
     if fs::read_to_string(AUTHORIZED_KEY).is_ok_and(|current| current.trim_end() == key_line) {
         return Ok(());

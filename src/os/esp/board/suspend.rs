@@ -4,10 +4,7 @@ use crate::{
 };
 use esp_idf_sys::{self as sys, EspError};
 
-pub enum Wake {
-    Touch,
-    Timer,
-}
+pub use crate::drivers::system::Wake;
 
 pub(super) fn sleep(
     sensor: &mut Sensor,
@@ -31,22 +28,7 @@ pub(super) fn sleep(
 
 fn sleep_armed(sensor: &mut Sensor, ms: u64) -> Result<Wake, EspError> {
     sensor.prepare_sleep()?;
-    let result = (|| {
-        EspError::convert(unsafe { sys::esp_sleep_enable_timer_wakeup(ms * 1000) })?;
-        EspError::convert(unsafe { sys::esp_light_sleep_start() })?;
-        let source = unsafe { sys::esp_sleep_get_wakeup_cause() };
-        Ok(
-            if source == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER {
-                Wake::Timer
-            } else {
-                Wake::Touch
-            },
-        )
-    })();
-    unsafe {
-        sys::esp_sleep_disable_wakeup_source(sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER);
-        sys::esp_sleep_disable_wakeup_source(sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_GPIO);
-    }
+    let result = crate::drivers::system::light_sleep(ms);
     sensor.resume()?;
     result
 }

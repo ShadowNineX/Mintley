@@ -160,25 +160,6 @@ pub fn request(
     Ok(Response::Body(body))
 }
 
-pub fn download(
-    mut url: String,
-    limit: usize,
-    allow_http: impl Fn(&str) -> bool,
-) -> io::Result<Vec<u8>> {
-    for _ in 0..=4 {
-        match request(&url, &[], None, limit, allow_http(&url))? {
-            Response::Body(body) => return Ok(body),
-            Response::Redirect(next) if next.starts_with('/') && !next.starts_with("//") => {
-                let (scheme, address) = url.split_once("://").unwrap();
-                let host = address.split('/').next().unwrap();
-                url = format!("{scheme}://{host}{next}");
-            }
-            Response::Redirect(next) => url = next,
-        }
-    }
-    Err(io::Error::other("too many redirects"))
-}
-
 fn check(status: i32) -> io::Result<()> {
     sys::EspError::convert(status).map_err(io::Error::other)
 }

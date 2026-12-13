@@ -10,6 +10,10 @@ Open **TRMNL** from Mintley Home. The left touch zone goes Home, the center adva
 
 Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Images with the panel's 4:3 proportions fill the area between the status bar and footer. Portrait and other image shapes fit proportionally. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. A repeated server filename reuses the loaded image. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
 
+When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. Select **Pair with website** yourself after returning.
+
+The [settings service](services.md) saves the source, local interval, background refresh, fullscreen, rotation and custom server URL. A successful website pairing saves the device key and Friendly ID together. Custom servers use their own URL and receive no Cloud credentials. Optional account API credentials last only for the session.
+
 ## Try it in the emulator
 
 After building the ESP32-S3 image, run `cargo run --locked -- --esp --trmnl-demo` from the workspace. Open **TRMNL** and tap the center zone to advance. The demo serves sample PNGs from a loopback Display API, advances every 30 seconds, and uses temporary virtual flash. Python 3 is required on the same host as the emulator.

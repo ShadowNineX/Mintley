@@ -12,8 +12,10 @@ use mintley::os::wire::Radio as Kind;
 
 pub(in crate::os) mod console;
 mod power;
+mod saved;
 use crate::drivers::{ble, wifi};
 use crate::os::storage::KeyboardSettings;
+use mintley::os::radio::profile::Profile;
 
 // The longest command holds a hex-encoded SSID and password plus `wc:` and `:`.
 #[cfg(not(feature = "trmnl-x"))]
@@ -47,6 +49,7 @@ pub struct Radio {
     #[cfg(not(feature = "trmnl-x"))]
     line: Option<Line>,
     keyboard: Option<WifiKeyboard>,
+    pending_wifi: Option<Profile>,
     station_started: bool,
     ble_started: bool,
     #[cfg(not(feature = "trmnl-x"))]
@@ -70,6 +73,7 @@ impl Radio {
     pub fn open() -> Self {
         let mut service = Self::default();
         service.load_power();
+        service.restore_wifi();
         service
     }
 
@@ -102,10 +106,19 @@ impl Radio {
     fn finish_line(&mut self) {
         match self.line.take() {
             Some(Line::Station(bytes)) => {
+                // The emulator's launch-time AP is a temporary fixture. It
+                // must never overwrite a network chosen through Settings.
+                if wifi::station_requested() || !self.start_wifi() {
+                    return;
+                }
                 let mut fields = bytes.splitn(2, |&byte| byte == b'\t');
-                self.connect_wifi(
-                    fields.next().unwrap_or_default(),
-                    fields.next().unwrap_or_default(),
+                wifi_result(
+                    wifi::connect(
+                        fields.next().unwrap_or_default(),
+                        fields.next().unwrap_or_default(),
+                        false,
+                    )
+                    .map(|_| ()),
                 );
             }
             Some(Line::Command(bytes)) if bytes.len() <= MAX_RADIO_LINE => self.command(&bytes),
@@ -115,6 +128,9 @@ impl Radio {
 
     pub fn command(&mut self, bytes: &[u8]) {
         match bytes {
+            b"wf" => {
+                self.forget_wifi();
+            }
             b"wp:0" => self.set_power(Kind::Wifi, false),
             b"wp:1" => self.set_power(Kind::Wifi, true),
             b"bp:0" => self.set_power(Kind::Ble, false),
@@ -122,7 +138,10 @@ impl Radio {
             [b'w' | b'k', ..] if self.wifi_off => self.report_power(Kind::Wifi, ""),
             [b'b', ..] if self.ble_off => self.report_power(Kind::Ble, ""),
             b"ws" if self.start_wifi() => wifi_result(wifi::scan()),
-            b"wd" if self.station_started => wifi_result(wifi::disconnect()),
+            b"wd" if self.station_started => {
+                self.pending_wifi = None;
+                wifi_result(wifi::disconnect());
+            }
             b"wd" => crate::report!("MINTLEY RADIO WIFI STATE idle"),
             b"bs" if self.start_ble() => ble_result(ble::request_scan()),
             b"bd" if self.ble_started => ble_result(ble::disconnect()),
@@ -196,7 +215,10 @@ impl Radio {
 
     fn connect_wifi(&mut self, ssid: &[u8], password: &[u8]) {
         if self.start_wifi() {
-            wifi_result(wifi::connect(ssid, password));
+            match wifi::connect(ssid, password, false) {
+                Ok(c5) => self.pending_wifi = Profile::new(ssid, password, c5),
+                Err(error) => wifi_result(Err(error)),
+            }
         }
     }
 

@@ -1,3 +1,4 @@
+use crate::os::preferences::Record;
 use serde_json::Value;
 use std::ffi::CString;
 
@@ -8,6 +9,35 @@ pub const MAX_FRIENDLY_ID_BYTES: usize = 12;
 pub struct DeviceLink {
     pub token: CString,
     pub friendly_id: Option<String>,
+}
+
+impl Record for DeviceLink {
+    const MAX_BYTES: usize = 3 + MAX_TOKEN_BYTES + MAX_FRIENDLY_ID_BYTES;
+
+    fn encode(&self, output: &mut Vec<u8>) {
+        let token = self.token.as_bytes();
+        output.push(1);
+        output.extend_from_slice(&(token.len() as u16).to_le_bytes());
+        output.extend_from_slice(token);
+        if let Some(id) = &self.friendly_id {
+            output.extend_from_slice(id.as_bytes());
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let [1, lo, hi, tail @ ..] = bytes else {
+            return None;
+        };
+        let (token, id) = tail.split_at_checked(usize::from(u16::from_le_bytes([*lo, *hi])))?;
+        Some(Self {
+            token: device_token(std::str::from_utf8(token).ok()?)?,
+            friendly_id: if id.is_empty() {
+                None
+            } else {
+                Some(friendly_id(std::str::from_utf8(id).ok()?)?.to_owned())
+            },
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

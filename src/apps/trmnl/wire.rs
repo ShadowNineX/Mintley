@@ -20,6 +20,10 @@ pub enum Source {
 impl Source {
     pub const ALL: [Self; 3] = [Self::Local, Self::Cloud, Self::Custom];
 
+    pub const fn requires_wifi(self) -> bool {
+        !matches!(self, Self::Local)
+    }
+
     pub const fn code(self) -> &'static str {
         match self {
             Self::Local => "local",
@@ -48,6 +52,7 @@ pub enum AccountStatus {
     Setup,
     Ready,
     Saved,
+    Offline,
     Failed,
 }
 
@@ -58,6 +63,7 @@ impl AccountStatus {
             Self::Setup => "setup",
             Self::Ready => "ready",
             Self::Saved => "saved",
+            Self::Offline => "offline",
             Self::Failed => "failed",
         }
     }
@@ -101,7 +107,7 @@ impl Status {
             Self::Holding => "Waiting for the next scheduled screen…",
             Self::Empty => "Add PNG or BMP screens to /home/trmnl.",
             Self::Unlinked => "Link this device in your TRMNL account.",
-            Self::Offline => "Couldn’t reach TRMNL. Check Wi-Fi and try again.",
+            Self::Offline => "Can’t reach the server. Select Next to retry.",
             Self::Invalid => "TRMNL didn’t return a usable screen. Check your device API key.",
         }
     }
@@ -220,6 +226,7 @@ impl Report {
                 "setup" => AccountStatus::Setup,
                 "ready" => AccountStatus::Ready,
                 "saved" => AccountStatus::Saved,
+                "offline" => AccountStatus::Offline,
                 "failed" => AccountStatus::Failed,
                 _ => return None,
             })),

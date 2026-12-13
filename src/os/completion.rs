@@ -121,6 +121,9 @@ pub fn complete(
         for name in options {
             found.offer(prefix, name, false);
         }
+        if cmd == "wifi" {
+            found.offer(prefix, "forget", false);
+        }
     } else if matches!(before, "apps run" | "apps remove") {
         found.files(&root.join("usr/bin"), prefix, false);
     } else {

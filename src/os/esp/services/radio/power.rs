@@ -80,6 +80,7 @@ impl Radio {
                         );
                     }
                     self.keyboard = None;
+                    self.pending_wifi = None;
                 }
                 Kind::Ble if self.ble_started => {
                     if ble::power_off().is_err() {
@@ -101,5 +102,8 @@ impl Radio {
                 "Changed until restart. Could not save setting."
             },
         );
+        if kind == Kind::Wifi && on {
+            self.restore_wifi();
+        }
     }
 }

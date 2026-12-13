@@ -72,8 +72,10 @@ enum Layer {
 pub struct Session {
     scene: Scene,
     layer: Layer,
+    wifi_caller: Option<Layer>,
     launcher: Launcher,
     settings: Settings,
+    requested_resources: bool,
     trmnl: Trmnl,
     guest: Option<Box<Page>>,
     timer: View,
@@ -112,6 +114,20 @@ impl Session {
         self.layer == Layer::Settings && self.settings.typing()
     }
 
+    pub fn take_resource_request(&mut self) -> bool {
+        let visible = !self.asleep && self.layer == Layer::Settings && self.settings.at_root();
+        let request = visible && !self.requested_resources;
+        self.requested_resources = visible;
+        request
+    }
+
+    pub fn resources(&mut self, snapshot: crate::os::resources::Resources) {
+        if self.settings.resources != Some(snapshot) {
+            self.settings.resources = Some(snapshot);
+            self.dirty |= self.layer == Layer::Settings && self.settings.at_root();
+        }
+    }
+
     pub fn is_asleep(&self) -> bool {
         self.asleep
     }
@@ -138,9 +154,12 @@ impl Session {
 
     pub fn status(&mut self, status: DeviceStatus) {
         if self.status != status {
+            let fullscreen = self.trmnl.fullscreen();
+            self.trmnl.set_wifi_online(status.wifi_online());
             self.status = status;
             self.dirty |= !(self.layer == Layer::Foreground
                 && matches!(self.scene, Scene::Player(_))
+                && fullscreen
                 && self.trmnl.fullscreen());
         }
     }

@@ -9,7 +9,9 @@ pub mod keyboard;
 pub mod navigation;
 pub mod package;
 pub mod power;
+pub mod preferences;
 pub mod radio;
+pub mod resources;
 pub mod runtime;
 #[cfg(feature = "ui")]
 pub mod session;

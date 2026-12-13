@@ -55,6 +55,8 @@ The ESP32-S3 runs the timer, gesture actions, and persistence under ESP-IDF and 
 
 ### Wi-Fi and Bluetooth LE
 
+**Settings** shows free and total RAM, PSRAM and storage each time it opens. The [device services](docs/services.md) read the X or the emulated ESP. Mintley remembers the last working Wi-Fi network in unencrypted device storage. Use **Forget saved network** or [`wifi forget`](docs/filesystem.md#wi-fi-and-bluetooth-le) to remove it.
+
 Start `cargo run --locked`, then open **Settings** from Home or press `N`. Pick **Wi-Fi** or **Bluetooth LE**, choose **Scan**, and select a result to connect. Use **Disconnect** to end that connection. Each radio has its own persistent power switch. From **Scan**, tap left to select the switch, then center to toggle it. Enabling a radio allows it to start on demand. Stop SSH and finish transfers before turning Wi-Fi off.
 
 | Input | Move focus | Change page or keyboard row | Activate | Back |
@@ -122,7 +124,7 @@ Run `bash tests/firmware/smoke.sh` in Linux or WSL after building the emulator i
 
 Run `python3 tests/firmware/smoke-apps.py` for Wasm app persistence and fault isolation. Pass `--ssh --clock target/factory-apps/wasm32-unknown-unknown/release/clock.wasm` to check the firmware SSH server, SFTP, and Clock reinstall from a loopback package server.
 
-With Bumble 0.0.236 available to Python, run `python3 tests/firmware/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 tests/firmware/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart.
+With Bumble 0.0.236 available to Python, run `python3 tests/firmware/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 tests/firmware/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart. Each run also checks guest memory and storage, failed joins, automatic reconnection, Wi-Fi power and Forget across four boots. `python3 tests/firmware/smoke-apps.py --trmnl` checks local and custom playlists, offline pairing and persisted app settings using a local test server.
 
 Run `python3 tests/firmware/smoke-console.py` in the same Bumble environment to test an interactive SSH terminal, command history, Tab completion, Wi-Fi signal reporting and scanning, protection against cutting the SSH connection, and Bluetooth power and connection commands with a virtual sensor. This uses a temporary flash image and a local test key.
 

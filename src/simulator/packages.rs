@@ -1,7 +1,7 @@
 //! Optional host-loopback package downloads for emulator tests only.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::drivers::http;
+use crate::os::network;
 use mintley::os::apps::{Failure, MAX_MODULE_BYTES};
 
 const EMULATOR_HOST: &str = "10.0.2.1";
@@ -17,7 +17,7 @@ pub(super) fn download(url: &str) -> Result<Vec<u8>, Failure> {
         .then(|| local_url(url))
         .flatten();
     let allow_local = local.is_some();
-    http::download(
+    network::download(
         local.unwrap_or_else(|| url.into()),
         MAX_MODULE_BYTES,
         |url| allow_local && emulator_url(url),

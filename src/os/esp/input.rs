@@ -58,6 +58,10 @@ impl Input {
                         Event::Tick
                     }
                     Some(b'q') => return None,
+                    Some(b'?') if !asleep => {
+                        println!("{}", wire::Report::Resources(super::services::resources()));
+                        Event::Tick
+                    }
                     input => input.and_then(wire::decode_event).unwrap_or(Event::Tick),
                 };
                 (event, [None, None])

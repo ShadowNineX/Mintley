@@ -77,3 +77,17 @@ fn only_valid_frame_and_power_reports_are_decoded() {
     assert_eq!(decode_report("MINTLEY FRAME PAUSED 0"), None);
     assert_eq!(decode_report("ESP-IDF v5.5.2"), None);
 }
+
+#[test]
+fn resources_require_three_valid_capacity_pairs() {
+    let valid = "MINTLEY RESOURCES 154 320 0 0 120 400";
+    let report = decode_report(valid).unwrap();
+    assert_eq!(std::format!("{report}"), valid);
+    for line in [
+        "MINTLEY RESOURCES 154 320 0 0 120",
+        "MINTLEY RESOURCES 154 320 0 0 401 400",
+        "MINTLEY RESOURCES 154 320 0 0 120 400 1",
+    ] {
+        assert_eq!(decode_report(line), None);
+    }
+}

@@ -167,6 +167,7 @@ impl Emulator {
                 Message::Report(Report::Power { asleep }) => session.set_asleep(asleep),
                 Message::Report(Report::Chord(..)) => (),
                 Message::Report(Report::Status(status)) => session.status(status),
+                Message::Report(Report::Resources(resources)) => session.resources(resources),
                 Message::Radio(report) => session.radio(report),
                 Message::App(report) => {
                     self.receive_app(report)?;
@@ -176,6 +177,9 @@ impl Emulator {
                 Message::Page(page) => session.page(page),
                 Message::Toast(toast) => session.toast(toast, elapsed),
             }
+        }
+        if self.ready && session.take_resource_request() {
+            self.send_app("?")?;
         }
         if self.ready
             && self

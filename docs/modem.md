@@ -55,9 +55,10 @@ on pin 6. Mintley does not install or update companion firmware.
 [The radio lifecycle](../src/drivers/esp/wifi.rs) keeps the C5 disabled
 when idle, including after a scan with no active C5 connection. Light sleep
 defers during a busy transaction, then stops the S3 station and disables the
-C5. On wake only a previously requested connection resumes. Credentials
-are retained in RAM through light sleep. On cold boot or after deep sleep,
-select the network again. The C5 uses
+C5. On wake only a previously requested connection resumes. The S3 keeps
+the last successful network, password and radio choice in
+[private preferences](services.md). When Wi-Fi is enabled at startup the OS can
+rejoin a 5 GHz network on the C5 before scanning. The C5 uses
 [volatile ESP-AT settings](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/Basic_AT_Commands.html#at-sysstore-query-or-set-parameter-store-mode)
 for the join. The driver does not erase existing C5 flash settings.
 

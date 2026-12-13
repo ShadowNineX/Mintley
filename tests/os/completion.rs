@@ -14,6 +14,8 @@ fn command_prefixes_subcommands_and_pipelines() {
     assert_eq!(complete(b"c").choices, ["cd", "clear"]);
     assert_eq!(complete(b"pwd | wi").suffix, "fi ");
     assert_eq!(complete(b"wifi s").choices, ["scan", "status"]);
+    assert_eq!(complete(b"wifi f").suffix, "orget ");
+    assert!(complete(b"bluetooth f").choices.is_empty());
     assert_eq!(complete(b"bluetooth dis").suffix, "connect ");
     assert_eq!(complete(b"reboot b").suffix, "ootloader ");
     assert_eq!(complete(b"apps i").suffix, "nstall");

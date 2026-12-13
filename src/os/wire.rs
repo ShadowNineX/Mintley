@@ -1,6 +1,7 @@
 use core::fmt::{self, Display};
 
 use crate::os::{
+    resources::{Capacity, Resources},
     runtime::Event,
     status::DeviceStatus,
     timer::{SESSION_MINUTES, View},
@@ -77,6 +78,7 @@ pub enum Report {
     Power { asleep: bool },
     Chord(Chord, ChordGesture),
     Status(DeviceStatus),
+    Resources(Resources),
 }
 
 impl Display for Report {
@@ -93,6 +95,16 @@ impl Display for Report {
                 "MINTLEY CHORD {}",
                 char::from(encode_chord(*chord, *kind))
             ),
+            Self::Resources(stats) => write!(
+                out,
+                "MINTLEY RESOURCES {} {} {} {} {} {}",
+                stats.ram.free,
+                stats.ram.total,
+                stats.psram.free,
+                stats.psram.total,
+                stats.storage.free,
+                stats.storage.total
+            ),
             Self::Status(status) => write!(
                 out,
                 "MINTLEY STATUS {} {} {}",
@@ -106,6 +118,20 @@ impl Display for Report {
 
 pub fn decode_report(line: &str) -> Option<Report> {
     let body = line.trim().strip_prefix("MINTLEY ")?;
+    if let Some(fields) = body.strip_prefix("RESOURCES ") {
+        let mut fields = fields.split_ascii_whitespace();
+        let mut capacity = || {
+            let free = fields.next()?.parse().ok()?;
+            let total = fields.next()?.parse().ok()?;
+            (free <= total).then_some(Capacity { free, total })
+        };
+        let stats = Resources {
+            ram: capacity()?,
+            psram: capacity()?,
+            storage: capacity()?,
+        };
+        return fields.next().is_none().then_some(Report::Resources(stats));
+    }
     if let Some(fields) = body.strip_prefix("STATUS ") {
         let mut fields = fields.split_ascii_whitespace();
         let minute: u16 = fields.next()?.parse().ok().filter(|&value| value <= 1440)?;

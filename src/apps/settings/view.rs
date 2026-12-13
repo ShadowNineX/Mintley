@@ -1,10 +1,30 @@
 use crate::ui::{Control, SettingsView};
 
 use super::{
-    APP_SETTINGS, BACK, BLE, DISCONNECT, FIRST_RESULT, NEXT, PAGE_SIZE, POWER, PREVIOUS, Phase,
-    Radio, SCAN, SYSTEM, Settings, WIFI,
+    APP_SETTINGS, BACK, BLE, DISCONNECT, FIRST_RESULT, FORGET, NEXT, PAGE_SIZE, POWER, PREVIOUS,
+    Phase, Radio, SCAN, SYSTEM, Settings, WIFI,
 };
 use crate::os::apps::AppId;
+use crate::os::resources::{Capacity, Resources};
+
+fn resource_summary(resources: Resources) -> String {
+    fn amount(Capacity { free, total }: Capacity) -> String {
+        if total == 0 || free > total {
+            return "—".into();
+        }
+        if total < 1024 * 1024 {
+            return format!("{}/{} KiB", free / 1024, total / 1024);
+        }
+        let mib = |bytes: u64| bytes as f32 / (1024.0 * 1024.0);
+        format!("{:.1}/{:.1} MiB", mib(free), mib(total))
+    }
+    format!(
+        "Free    RAM {}    PSRAM {}    Storage {}",
+        amount(resources.ram),
+        amount(resources.psram),
+        amount(resources.storage)
+    )
+}
 
 impl Settings {
     pub(super) fn menu_controls(&self) -> Vec<Control> {
@@ -36,6 +56,11 @@ impl Settings {
         if self.in_menu {
             return SettingsView {
                 title: "Settings".into(),
+                status: self
+                    .resources
+                    .map(resource_summary)
+                    .unwrap_or_default()
+                    .into(),
                 menu: true,
                 focus: self.focus,
                 controls: self.menu_controls(),
@@ -97,6 +122,19 @@ impl Settings {
                 }
                 if self.available && network.disconnect_allowed() {
                     controls.push(control(DISCONNECT, "Disconnect", "", true));
+                }
+                if self.available && self.radio == Radio::Wifi && self.wifi_saved {
+                    let label = if self.confirm_forget {
+                        "Select again to forget"
+                    } else {
+                        "Forget saved network"
+                    };
+                    let detail = if network.phase == Phase::Connected {
+                        "Keep current connection"
+                    } else {
+                        "Stop automatic reconnection"
+                    };
+                    controls.push(control(FORGET, label, detail, true));
                 }
                 if pages > 1 {
                     controls.push(control(PREVIOUS, "Previous page", "", self.page > 0));

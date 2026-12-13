@@ -7,6 +7,10 @@ pub struct DeviceStatus {
 }
 
 impl DeviceStatus {
+    pub fn wifi_online(self) -> bool {
+        self.wifi_bars != 0
+    }
+
     pub fn at(now_ms: u64, offset_minutes: i16, battery: Option<u8>, wifi: bool) -> Self {
         let minute = ((now_ms / 60_000) as i64 + i64::from(offset_minutes)).rem_euclid(1440);
         Self {

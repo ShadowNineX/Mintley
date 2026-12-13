@@ -1,6 +1,8 @@
 mod app_runtime;
 mod services;
-mod storage;
+pub(crate) use services::network;
+use services::storage;
+pub(crate) use storage::Preferences;
 
 #[cfg(feature = "trmnl-x")]
 mod board;

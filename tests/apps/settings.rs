@@ -123,3 +123,30 @@ fn ble_scan_response_merges_name_and_connectability() {
         "!bc:aabbccddeeff0\n"
     );
 }
+
+#[test]
+fn saved_wifi_can_be_forgotten_only_after_confirmation_even_with_power_off() {
+    let mut settings = Settings::default();
+    settings.open();
+    settings.input(Input::Select);
+    let saved = |value| Report::from_line(&format!("MINTLEY RADIO WIFI SAVED {value}")).unwrap();
+    assert!(!settings.actions().contains(&FORGET));
+    settings.update(saved(1));
+    settings.update(Report::Power(Radio::Wifi, false, String::new()));
+    settings.input(Input::Move(1));
+    assert_eq!(settings.focus, FORGET);
+    assert_eq!(settings.input(Input::Select), Navigation::None);
+    assert!(settings.confirm_forget);
+    settings.input(Input::Move(-1));
+    assert!(!settings.confirm_forget);
+    settings.input(Input::Move(1));
+    assert_eq!(settings.input(Input::Select), Navigation::None);
+    assert_eq!(
+        settings.input(Input::Select),
+        Navigation::Command(Command::ForgetWifi)
+    );
+    assert_eq!(Command::ForgetWifi.encode(), "!wf\n");
+    settings.update(saved(0));
+    assert!(!settings.actions().contains(&FORGET));
+    assert_eq!(settings.focus, POWER);
+}

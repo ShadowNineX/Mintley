@@ -477,6 +477,7 @@ fn trmnl_preferences_keep_the_menu_selection_and_skip_read_only_rows() {
 #[test]
 fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
     let mut session = Session::default();
+    session.status(DeviceStatus::at(0, 0, None, true));
     let _ = session.input(Input::Move(2));
     let _ = session.input(Input::Select);
     let _ = session.input(Input::Connectivity);
@@ -513,4 +514,138 @@ fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
             );
         }
     }
+}
+
+#[test]
+fn settings_samples_capacity_only_when_the_menu_becomes_visible() {
+    let mut session = Session::default();
+    assert!(!session.take_resource_request());
+    let _ = session.input(Input::Connectivity);
+    assert!(session.take_resource_request());
+    assert!(!session.take_resource_request());
+    let crate::os::wire::Report::Resources(snapshot) = crate::os::wire::decode_report(
+        "MINTLEY RESOURCES 131072 262144 5242880 8388608 6291456 9437184",
+    )
+    .unwrap() else {
+        panic!()
+    };
+    session.resources(snapshot);
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert!(page.status.contains("RAM 128/256 KiB"));
+    assert!(page.status.contains("PSRAM 5.0/8.0 MiB"));
+    assert!(page.status.contains("Storage 6.0/9.0 MiB"));
+    session.resources(snapshot);
+    assert!(session.next_frame(NOW).is_none());
+    let _ = session.input(Input::Select);
+    assert!(!session.take_resource_request());
+    let _ = session.input(Input::Back);
+    assert!(session.take_resource_request());
+}
+
+#[test]
+fn only_network_sources_offer_wifi_and_resume_the_player_after_settings() {
+    for source in Source::ALL {
+        let mut session = Session::default();
+        let _ = session.input(Input::Move(2));
+        let _ = session.input(Input::Select);
+        session.trmnl(wire::Report::Preferences {
+            source,
+            seconds: 900,
+            fullscreen: true,
+        });
+        let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        if source == Source::Local {
+            assert!(player.fullscreen);
+            assert_eq!(
+                session.input(Input::Select),
+                Effect::Trmnl(wire::NEXT.into())
+            );
+            continue;
+        }
+        assert!(!player.fullscreen);
+        assert!(player.message.contains("Connect to Wi-Fi"));
+        assert_eq!(player.controls[1], "Connect to Wi-Fi");
+        session.radio(crate::apps::settings::Report::Power(
+            crate::os::wire::Radio::Wifi,
+            false,
+            String::new(),
+        ));
+        assert_eq!(session.gesture(Gesture::Tap(Zone::Center)), Effect::None);
+        let Screen::Settings(wifi) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert_eq!(wifi.title, "Wi-Fi");
+        assert_eq!(wifi.controls[0].label, "Back to app");
+        assert!(!wifi.controls[1].checked);
+        assert_eq!(session.input(Input::Back), Effect::None);
+        assert_eq!(session.layer, Layer::Foreground);
+        assert_eq!(session.input(Input::Select), Effect::None);
+        session.radio(crate::apps::settings::Report::Power(
+            crate::os::wire::Radio::Wifi,
+            true,
+            String::new(),
+        ));
+        session.status(DeviceStatus::at(0, 0, None, true));
+        assert_eq!(session.input(Input::Back), Effect::None);
+        let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert!(player.fullscreen);
+        assert_eq!(
+            session.input(Input::Select),
+            Effect::Trmnl(wire::NEXT.into())
+        );
+        session.status(DeviceStatus::at(0, 0, None, false));
+        let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert_eq!(player.controls[1], "Connect to Wi-Fi");
+    }
+}
+
+#[test]
+fn offline_pairing_returns_to_the_same_action_without_auto_pairing() {
+    let mut session = Session::default();
+    let _ = session.input(Input::Connectivity);
+    let _ = session.input(Input::Move(2));
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl(wire::READ_SETTINGS.into())
+    );
+    session.trmnl(wire::Report::Preferences {
+        source: Source::Cloud,
+        seconds: 900,
+        fullscreen: false,
+    });
+    for _ in 0..5 {
+        let _ = session.input(Input::Move(1));
+    }
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl("^identity\n".into())
+    );
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL PAIRING ready 34:00:00:00:00:01 -").unwrap());
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(page.entries[0].label, "Connect to Wi-Fi");
+    assert_eq!(session.input(Input::Select), Effect::None);
+    session.status(DeviceStatus::at(0, 0, None, true));
+    assert_eq!(
+        session.input(Input::Back),
+        Effect::Trmnl(wire::READ_SETTINGS.into())
+    );
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(page.title, "Pair with TRMNL");
+    assert_eq!(page.entries[0].label, "Pair with website");
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl("^pair\n".into())
+    );
 }

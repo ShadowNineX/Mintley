@@ -20,6 +20,7 @@ const PREVIOUS: i32 = 5;
 const NEXT: i32 = 6;
 const SYSTEM: i32 = 7;
 const POWER: i32 = 8;
+const FORGET: i32 = 9;
 const FIRST_RESULT: i32 = 10;
 const APP_SETTINGS: i32 = 200;
 
@@ -33,6 +34,9 @@ pub struct Settings {
     focus: i32,
     page: usize,
     password: Option<Password>,
+    wifi_saved: bool,
+    confirm_forget: bool,
+    pub(crate) resources: Option<crate::os::resources::Resources>,
 }
 
 impl Default for Settings {
@@ -47,6 +51,9 @@ impl Default for Settings {
             focus: WIFI,
             page: 0,
             password: None,
+            wifi_saved: false,
+            confirm_forget: false,
+            resources: None,
         }
     }
 }
@@ -63,6 +70,9 @@ pub enum Navigation {
 impl Settings {
     /// Navigation stays in the app until it needs a service or its parent.
     pub fn input(&mut self, input: Input) -> Navigation {
+        if !input.activates() {
+            self.confirm_forget = false;
+        }
         if self.in_menu && !self.typing() {
             if matches!(input, Input::Back | Input::Connectivity)
                 || (input.activates() && self.focus == BACK)
@@ -123,14 +133,24 @@ impl Settings {
         self.password.is_some()
     }
 
+    pub(crate) fn at_root(&self) -> bool {
+        self.in_menu && !self.typing()
+    }
+
     pub fn available(&self) -> bool {
         self.available
     }
 
     pub fn open(&mut self) {
+        self.confirm_forget = false;
         self.in_menu = true;
         self.focus = WIFI;
         self.fix_focus();
+    }
+
+    pub(crate) fn open_wifi(&mut self) {
+        self.open();
+        self.activate(WIFI);
     }
 
     fn back(&mut self) -> Option<Command> {
@@ -165,6 +185,15 @@ impl Settings {
 
     pub fn update(&mut self, report: Report) -> bool {
         let radio = match report {
+            Report::WifiSaved(saved) => {
+                self.wifi_saved = saved;
+                self.confirm_forget = false;
+                if self.radio == Radio::Wifi && !self.in_menu && !self.typing() {
+                    self.fix_focus();
+                    return true;
+                }
+                return false;
+            }
             Report::Power(radio, enabled, notice) => {
                 let network = self.network_mut(radio);
                 let changed = network.off == enabled;
@@ -349,6 +378,10 @@ impl Settings {
                 Some(Command::Scan(self.radio))
             }
             DISCONNECT => Some(Command::Disconnect(self.radio)),
+            FORGET => {
+                self.confirm_forget = !self.confirm_forget;
+                (!self.confirm_forget).then_some(Command::ForgetWifi)
+            }
             PREVIOUS => self.move_group(-1),
             NEXT => self.move_group(1),
             result => {
@@ -407,6 +440,9 @@ impl Settings {
         }
         if network.disconnect_allowed() {
             actions.push(DISCONNECT);
+        }
+        if self.radio == Radio::Wifi && self.wifi_saved {
+            actions.push(FORGET);
         }
         if self.page > 0 {
             actions.push(PREVIOUS);

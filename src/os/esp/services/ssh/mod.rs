@@ -1,7 +1,7 @@
 mod keys;
 mod transport;
 
-use crate::os::app_runtime::store as app_store;
+use super::storage;
 
 pub fn active() -> bool {
     transport::active()
@@ -28,7 +28,7 @@ pub fn handle(line: &str, asleep: bool) -> bool {
 fn start(asleep: bool) {
     if asleep {
         println!("MINTLEY SSH ERROR asleep");
-    } else if app_store::mount_data().is_err() || transport::start(22).is_err() {
+    } else if storage::mount_data().is_err() || transport::start(22).is_err() {
         println!("MINTLEY SSH ERROR start");
     }
 }

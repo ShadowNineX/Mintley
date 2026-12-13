@@ -20,7 +20,7 @@ use mintley::os::{background::ServiceContext, display::Rotation, filesystem};
 mod identity;
 mod preferences;
 
-use crate::drivers::http;
+use crate::os::network;
 use identity::Identity;
 use preferences::TrmnlPreferences;
 
@@ -256,7 +256,7 @@ impl Player {
             && self.system.allows_run(
                 self.active,
                 self.preferences.background,
-                self.preferences.source != Source::Local,
+                self.preferences.source.requires_wifi(),
             )
     }
 
@@ -276,8 +276,11 @@ impl Player {
             Command::Info => self.settings(None),
             Command::Interval(seconds) => self.settings(Some(seconds)),
             Command::Mode(source) => {
-                if source != self.preferences.source && self.preferences.save_source(source).is_ok()
-                {
+                if source != self.preferences.source {
+                    if self.preferences.save_source(source).is_err() {
+                        account_report(AccountStatus::Failed);
+                        return;
+                    }
                     self.last = None;
                     self.last_filename = None;
                     self.status = Status::Waiting;
@@ -412,14 +415,18 @@ impl Player {
             (c"Height", c"1404"),
         ];
         self.report_pairing(Pairing::Connecting);
-        let state = match http::request(SETUP_URL, &headers, None, MAX_RESPONSE_BYTES, false) {
-            Ok(http::Response::Body(body)) => match setup::parse(&body) {
+        let state = match network::get(SETUP_URL)
+            .headers(&headers)
+            .body(MAX_RESPONSE_BYTES)
+        {
+            Ok(body) => match setup::parse(&body) {
                 Ok(link) => self.store_link(link),
                 Err(SetupError::UnknownDevice) => Pairing::UnknownDevice,
                 Err(SetupError::Invalid) => Pairing::Unavailable,
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => Pairing::UnknownDevice,
-            Ok(http::Response::Redirect(_)) | Err(_) => Pairing::Unavailable,
+            Err(err) if err.kind() == io::ErrorKind::NotConnected => Pairing::Offline,
+            Err(_) => Pairing::Unavailable,
         };
         self.report_pairing(state);
     }
@@ -442,7 +449,7 @@ impl Player {
         if self.active {
             report(if !self.configured() {
                 Status::Setup
-            } else if self.preferences.source != Source::Local && !self.system.wifi_online {
+            } else if self.preferences.source.requires_wifi() && !self.system.wifi_online {
                 Status::Offline
             } else {
                 self.status
@@ -500,6 +507,10 @@ impl Player {
             account_report(AccountStatus::Setup);
             return;
         };
+        if !self.system.wifi_online || !self.system.awake {
+            account_report(AccountStatus::Offline);
+            return;
+        }
         account_report(AccountStatus::Loading);
         let url = format!("https://trmnl.com/api/devices/{id}");
         let bearer = CString::new(format!("Bearer {}", token.to_string_lossy())).unwrap();
@@ -508,17 +519,14 @@ impl Player {
             (c"Authorization", bearer.as_c_str()),
             (c"Content-Type", c"application/json"),
         ];
-        let result = http::request(
-            &url,
-            &headers,
-            patch.as_deref().map(str::as_bytes),
-            MAX_RESPONSE_BYTES,
-            false,
-        );
-        let device = match result {
-            Ok(http::Response::Body(bytes)) => DeviceInfo::from_response(&bytes),
-            _ => None,
-        };
+        let mut request = network::get(&url).headers(&headers);
+        if let Some(data) = &patch {
+            request = request.patch(data.as_bytes());
+        }
+        let device = request
+            .body(MAX_RESPONSE_BYTES)
+            .ok()
+            .and_then(|bytes| DeviceInfo::from_response(&bytes));
         if let Some(device) = device {
             crate::report!("MINTLEY TRMNL DEVICE {}", device.to_report());
             account_report(match interval {
@@ -653,11 +661,17 @@ impl Player {
             );
             (DISPLAY_URL, &cloud_headers)
         };
-        let response = http::request(url, headers, None, MAX_RESPONSE_BYTES, custom)
-            .map_err(|_| Status::Offline)?;
-        let http::Response::Body(response) = response else {
-            return Err(Status::Invalid);
-        };
+        let response = network::get(url)
+            .headers(headers)
+            .allow_local_http(custom)
+            .body(MAX_RESPONSE_BYTES)
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::InvalidData {
+                    Status::Invalid
+                } else {
+                    Status::Offline
+                }
+            })?;
         let display = Display::parse_with_http(&response, custom).map_err(|error| match error {
             DisplayError::Unlinked => Status::Unlinked,
             DisplayError::Invalid => Status::Invalid,
@@ -676,7 +690,7 @@ impl Player {
             });
         }
         let image =
-            http::download(url, MAX_IMAGE_BYTES, |_| custom).map_err(|_| Status::Offline)?;
+            network::download(url, MAX_IMAGE_BYTES, |_| custom).map_err(|_| Status::Offline)?;
         Frame::decode(&image).map_err(|_| Status::Invalid)?;
         Ok(CheckIn {
             screen: Some(ScreenImage {

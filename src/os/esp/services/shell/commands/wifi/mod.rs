@@ -6,10 +6,14 @@ use crate::os::services::{
 use mintley::os::wire::Radio::Wifi;
 use std::{ffi::CStr, io::Write};
 
-pub(super) const USAGE: &str = "wifi [status|on|off|scan|list|connect NUMBER_OR_SSID|disconnect]";
+pub(super) const USAGE: &str =
+    "wifi [status|on|off|scan|list|connect NUMBER_OR_SSID|disconnect|forget]";
 pub(super) const HANDLER: Handler = Handler::Rust(run);
 
 fn run(session: &Session, args: &[&CStr], out: &mut dyn Write) -> i32 {
+    if args == [c"forget"] {
+        return console::forget_wifi(out);
+    }
     if let Some(result) = console::common(Wifi, args, out) {
         return result;
     }
