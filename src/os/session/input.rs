@@ -273,7 +273,7 @@ impl Session {
             PlayerNav::ConnectWifi => self.open_wifi(),
             PlayerNav::Back if matches!(self.scene, Scene::Player(_)) => {
                 self.layer = Layer::Foreground;
-                Effect::Trmnl(self.trmnl.open().into())
+                Effect::Trmnl(crate::apps::trmnl::wire::RESUME.into())
             }
             PlayerNav::Back => {
                 self.layer = Layer::Settings;

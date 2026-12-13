@@ -116,3 +116,21 @@ fn refreshes_on_the_service_deadline_and_backs_off_after_failure() {
     schedule.restore(180_000);
     assert!(schedule.is_due(180_000));
 }
+
+#[test]
+fn a_cloud_launch_rechecks_a_persisted_slide_but_quick_reopens_do_not_skip_slides() {
+    let mut schedule = Schedule::default();
+    schedule.restore(900_000);
+    schedule.launch_cloud(1000);
+    assert!(schedule.is_due(1000));
+    let deadline = schedule.updated(2000, 900);
+    schedule.launch_cloud(31_999);
+    assert_eq!(schedule.deadline_ms(), deadline);
+    schedule.launch_cloud(32_000);
+    assert!(schedule.is_due(32_000));
+    schedule.retry(32_500);
+    schedule.launch_cloud(33_000);
+    assert_eq!(schedule.wait_ms(33_000), 59_500);
+    schedule.launch_cloud(500);
+    assert!(schedule.is_due(500));
+}

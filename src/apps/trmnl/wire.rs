@@ -4,6 +4,7 @@ use crate::apps::trmnl::{MAX_IMAGE_BYTES, account::DeviceInfo, setup};
 
 pub const CHUNK_BYTES: usize = 128;
 pub const OPEN: &str = "^o\n";
+pub const RESUME: &str = "^resume\n";
 pub const NEXT: &str = "^n\n";
 pub const CLOSE: &str = "^c\n";
 pub const READ_SETTINGS: &str = "^i\n";

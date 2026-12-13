@@ -440,7 +440,7 @@ async def smoke_trmnl():
                 display = {
                     "status": 0,
                     "filename": "stock-a.bmp",
-                    "image_url": f"http://10.0.2.1:{http_port}/frame.bmp?{display_requests}",
+                    "image_url": f"http://10.0.2.1:{http_port}/frame.bmp?stable",
                     "refresh_rate": 900,
                 }
                 if display_requests == 3:
@@ -451,11 +451,12 @@ async def smoke_trmnl():
             else:
                 image_requests += 1
                 if path == b"/next.bmp":
-                    body = alternate
+                    body = bitmap
                     received_next_frame.set()
                 else:
                     assert path.startswith(b"/frame.bmp?")
-                    body = bitmap
+                    # A URL and filename can both be reused for new artwork.
+                    body = alternate if display_requests == 2 else bitmap
             writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
             await writer.drain()
         finally:
@@ -510,11 +511,14 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY TRMNL STATE current")
                 assert display_requests == 1
                 await console.send("^n")
+                await console.expect(f"MINTLEY TRMNL DATA {alternate.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
-                assert (display_requests, image_requests) == (2, 1)
+                assert (display_requests, image_requests) == (2, 2)
+                await console.send("^status")
+                await console.expect("MINTLEY TRMNL STATUS custom current updated", prefix=True)
                 await console.send("^n")
                 await console.expect("MINTLEY TRMNL STATE current")
-                assert (display_requests, image_requests) == (3, 1)
+                assert (display_requests, image_requests) == (3, 2)
                 await console.send("^c")
                 await console.send("s")
                 await console.expect("MINTLEY POWER ASLEEP")
@@ -522,14 +526,22 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY TRMNL BACKGROUND 1")
                 # The check-in is due during sleep. It should run after wake with the viewer closed.
                 await asyncio.sleep(5)
-                assert (display_requests, image_requests) == (3, 1)
+                assert (display_requests, image_requests) == (3, 2)
                 await console.send("s")
                 await console.expect("MINTLEY POWER AWAKE")
                 await asyncio.wait_for(received_next_frame.wait(), timeout=12)
-                await console.send("^o")
-                await console.expect(f"MINTLEY TRMNL DATA {alternate.hex()}")
+                await console.send("^resume")
+                await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
-                assert (display_requests, image_requests) == (4, 2)
+                assert (display_requests, image_requests) == (4, 3)
+                # Same bytes on the next check-in do not redraw a second time.
+                console.recent.clear()
+                await console.send("^n")
+                await console.expect("MINTLEY TRMNL STATE current")
+                await console.send("^status")
+                await console.expect("MINTLEY TRMNL STATUS custom current unchanged", prefix=True)
+                assert not any(line.startswith("MINTLEY TRMNL IMAGE ") for line in console.recent)
+                assert (display_requests, image_requests) == (5, 4)
                 await console.send("^c")
                 await console.send("^background 0")
                 await console.expect("MINTLEY TRMNL BACKGROUND 0")
@@ -544,7 +556,7 @@ async def smoke_trmnl():
                 await console.send("^source custom")
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.expect("MINTLEY TRMNL STATE offline")
-                assert (display_requests, image_requests) == (4, 2)
+                assert (display_requests, image_requests) == (5, 4)
             async with emulator(state, "trmnl-byos-restart", "--wifi") as console:
                 await console.send("~hide-nav 1")
                 await console.expect("MINTLEY HIDE-NAV 1")
@@ -554,7 +566,7 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
-                assert (display_requests, image_requests) == (5, 3)
+                assert (display_requests, image_requests) == (6, 5)
                 await console.send("^c")
                 await console.send("^source local")
                 await console.expect("MINTLEY TRMNL PREFERENCES local 1800 1")
@@ -585,7 +597,7 @@ async def smoke_trmnl():
             await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
             await console.send("^special identify")
             await console.expect("MINTLEY TRMNL STATE action-failed")
-    print("TRMNL local files, scheduled holds, image reuse, background refresh after wake, and persisted display settings passed.")
+    print("TRMNL local files, stable URL changes, scheduled holds, image reuse, background refresh after wake, and persisted display settings passed.")
 
 
 if __name__ == "__main__":

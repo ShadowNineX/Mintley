@@ -1,4 +1,5 @@
 pub mod account;
+pub mod cache;
 pub mod check_in;
 mod frame;
 pub mod setup;
@@ -11,7 +12,7 @@ use wire::Source;
 
 pub use frame::Frame;
 
-pub const DISPLAY_URL: &str = "https://trmnl.app/api/display";
+pub const DISPLAY_URL: &str = "https://trmnl.com/api/display";
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const DEFAULT_REFRESH_SECONDS: u32 = 1800;
@@ -21,7 +22,6 @@ const RETRY_MS: u64 = 60_000;
 pub struct Display {
     pub action: Option<Special>,
     pub image_url: Option<String>,
-    pub filename: Option<String>,
     pub refresh_seconds: u32,
 }
 
@@ -78,17 +78,9 @@ impl Display {
             }
             _ => return Err(DisplayError::Invalid),
         };
-        let filename = value["filename"]
-            .as_str()
-            .or_else(|| value["image_name"].as_str())
-            .filter(|name| {
-                !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
-            })
-            .map(str::to_owned);
         Ok(Self {
             action,
             image_url,
-            filename,
             refresh_seconds: refresh_seconds.unwrap_or(DEFAULT_REFRESH_SECONDS),
         })
     }
@@ -105,11 +97,24 @@ fn number(value: &Value) -> Option<u32> {
 #[derive(Default)]
 pub struct Schedule {
     next_ms: u64,
+    last_check_ms: Option<u64>,
 }
 
 impl Schedule {
     pub fn restore(&mut self, next_ms: u64) {
         self.next_ms = next_ms;
+        self.last_check_ms = None;
+    }
+
+    /// A deliberate launch checks the Cloud once, even with a persisted slide.
+    /// Rapidly returning to the app must not skip through the server queue.
+    pub fn launch_cloud(&mut self, now_ms: u64) {
+        if self
+            .last_check_ms
+            .is_none_or(|last| now_ms < last || now_ms - last >= 30_000)
+        {
+            self.next_ms = 0;
+        }
     }
 
     pub fn deadline_ms(&self) -> u64 {
@@ -125,11 +130,13 @@ impl Schedule {
     }
 
     pub fn updated(&mut self, now_ms: u64, refresh_seconds: u32) -> u64 {
+        self.last_check_ms = Some(now_ms);
         self.next_ms = now_ms.saturating_add(u64::from(refresh_seconds) * 1000);
         self.next_ms
     }
 
     pub fn retry(&mut self, now_ms: u64) {
+        self.last_check_ms = Some(now_ms);
         self.next_ms = now_ms.saturating_add(RETRY_MS);
     }
 }

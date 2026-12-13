@@ -338,7 +338,10 @@ fn settings_and_player_return_to_their_actual_parent() {
         session.gesture(Gesture::Tap(Zone::Right)),
         Effect::Trmnl(format!("{}{}", wire::CLOSE, wire::READ_SETTINGS))
     );
-    assert_eq!(session.input(Input::Back), Effect::Trmnl(wire::OPEN.into()));
+    assert_eq!(
+        session.input(Input::Back),
+        Effect::Trmnl(wire::RESUME.into())
+    );
     assert_eq!(session.scene, Scene::Player(Origin::Apps));
     assert_eq!(
         session.input(Input::Back),

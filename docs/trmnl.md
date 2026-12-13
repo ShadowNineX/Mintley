@@ -8,7 +8,7 @@ Open **TRMNL** from Mintley Home. The left touch zone goes Home, the center adva
 | TRMNL Cloud | Your existing TRMNL playlist, schedules, and presentation settings | Next check-in time returned by TRMNL |
 | Custom server | A Display API-compatible server you provide | Next check-in time returned by that server |
 
-Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Mintley centers the whole slide in the available area and preserves its proportions. Extra space stays white. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. A repeated server filename reuses the loaded image. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
+Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Mintley centers the whole slide in the available area and preserves its proportions. Extra space stays white. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
 
 For a 1872 × 1404 slide, the visible bars determine the image size.
 
@@ -23,6 +23,14 @@ The navigation setting applies across Mintley. The black touchbar still works. A
 When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. For first-time setup, select **Pair with website** yourself after returning.
 
 The [settings service](services.md) saves the source, local interval, background refresh, fullscreen, rotation and custom server URL. A successful website pairing saves the device key and Friendly ID together. Custom servers use their own URL and receive no Cloud credentials. Optional account API credentials last only for the session.
+
+## Refresh a changed Cloud playlist
+
+Tap **Next** in the center of the black touchbar to check now. If the player is closed, launch **TRMNL** from Home or Apps. Mintley can show the saved slide while it fetches the next one. A [Cloud display request](https://docs.trmnl.com/go/private-api/screens) advances the queue. Returning from Settings or reopening within 30 seconds of a check avoids an extra advance. The scheduled deadline still applies, and **Next** works immediately.
+
+While the app stays open, website edits arrive at the next check-in. Mintley downloads the image even if the server reuses the filename and URL. It compares the bytes before redrawing. A schedule-only reply keeps the picture. Cloud slides up to 400 KiB are saved with their next check-in time. A larger slide stays in RAM and clears the old disk copy.
+
+For diagnostics, type `^status` on the raw USB console after `exit` from the shell. For example, `MINTLEY TRMNL STATUS cloud current updated 900` shows the source, player state, last check result and seconds until the next deadline. A result of `pending` means no check has completed since startup or a source change. The other results are `updated`, `unchanged`, `held` and `failed`. This command does not request another slide.
 
 ## Try it in the emulator
 

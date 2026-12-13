@@ -11,6 +11,7 @@ use std::{
 use mintley::apps::trmnl::{
     DISPLAY_URL, Display, DisplayError, Frame, MAX_IMAGE_BYTES, MAX_RESPONSE_BYTES, Schedule,
     account::{DeviceInfo, refresh_patch},
+    cache,
     check_in::device_readings,
     setup::{self, DeviceLink, SETUP_URL, SetupError},
     special::Special,
@@ -34,13 +35,12 @@ const MAX_COMMAND: usize = 1024;
 #[cfg(feature = "trmnl-x")]
 pub(crate) static WORK: std::sync::Mutex<Option<mintley::os::power::WakeJob>> =
     std::sync::Mutex::new(None);
-const CACHE_HEADER: usize = 9;
-const CACHE_LIMIT: usize = 400 * 1024;
 const CACHE: &str = "/var/lib/trmnl/screen.cache";
-const NEXT_CACHE: &str = "/var/lib/trmnl/screen.next";
 
 enum Command {
     Open,
+    Resume,
+    Status,
     Close,
     Next,
     Info,
@@ -154,6 +154,8 @@ fn parse_command(line: &[u8]) -> Option<Command> {
     let (operation, args) = line.split_once(' ').unwrap_or((line, ""));
     match (operation, args) {
         ("o", "") => Some(Command::Open),
+        ("resume", "") => Some(Command::Resume),
+        ("status", "") => Some(Command::Status),
         ("c", "") => Some(Command::Close),
         ("n", "") => Some(Command::Next),
         ("i", "") => Some(Command::Info),
@@ -185,7 +187,7 @@ struct Player {
     active: bool,
     next: Schedule,
     last: Option<Vec<u8>>,
-    last_filename: Option<String>,
+    last_result: &'static str,
     temporary_screen: bool,
     local_index: usize,
     identity: Identity,
@@ -204,13 +206,10 @@ impl Player {
         if preferences.source == Source::Cloud
             && identity.link.is_some()
             && let Ok(path) = filesystem::path(CACHE)
-            && let Ok(cache) = read_limited(&path, CACHE_HEADER + CACHE_LIMIT)
-            && let Some((&1, cache)) = cache.split_first()
-            && let Some((deadline, image)) = cache.split_at_checked(8)
-            && Frame::decode(image).is_ok()
+            && let Ok((deadline, image)) = cache::load(&path)
         {
-            next.restore(u64::from_le_bytes(deadline.try_into().unwrap()));
-            last = Some(image.to_vec());
+            next.restore(deadline);
+            last = Some(image);
         }
         let status = if last.is_some() {
             Status::Current
@@ -222,7 +221,7 @@ impl Player {
             active: false,
             next,
             last,
-            last_filename: None,
+            last_result: "pending",
             temporary_screen: false,
             local_index: 0,
             identity,
@@ -236,7 +235,13 @@ impl Player {
     fn run(mut self, commands: Receiver<Command>) {
         loop {
             let command = if self.can_refresh() {
-                let wait = self.next.wait_ms(now_ms());
+                // A saved UTC deadline can be decades away until network time
+                // arrives on cold boot. Re-evaluate it after synchronization.
+                let now = now_ms();
+                let mut wait = self.next.wait_ms(now);
+                if !mintley::os::clock::valid_time(now) {
+                    wait = wait.min(60_000);
+                }
                 match commands.recv_timeout(Duration::from_millis(wait)) {
                     Ok(command) => Some(command),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -293,11 +298,27 @@ impl Player {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::Open => {
+            Command::Status => {
+                // Raw console diagnostics never include the key, image URL or account ID.
+                println!(
+                    "MINTLEY TRMNL STATUS {} {} {} {}",
+                    self.preferences.source.code(),
+                    self.status.code(),
+                    self.last_result,
+                    self.next.wait_ms(now_ms()) / 1000
+                );
+            }
+            Command::Open | Command::Resume => {
+                if matches!(command, Command::Open) && self.preferences.source == Source::Cloud {
+                    self.next.launch_cloud(now_ms());
+                }
                 self.active = true;
                 self.report_preferences();
                 if let Some(image) = &self.last {
-                    report_image(image);
+                    match Frame::decode(image) {
+                        Ok(frame) => report_image(image, frame),
+                        Err(_) => self.status = Status::Invalid,
+                    }
                 }
                 self.report_availability();
             }
@@ -313,7 +334,7 @@ impl Player {
                         return;
                     }
                     self.last = None;
-                    self.last_filename = None;
+                    self.last_result = "pending";
                     self.status = Status::Waiting;
                     self.next.restore(0);
                     self.local_index = 0;
@@ -387,7 +408,7 @@ impl Player {
                     && self.preferences.source == Source::Custom
                 {
                     self.last = None;
-                    self.last_filename = None;
+                    self.last_result = "pending";
                     self.next.restore(0);
                 }
                 self.server = Some(url);
@@ -409,10 +430,10 @@ impl Player {
             return Pairing::Unavailable;
         }
         if !same_token {
-            let _ = filesystem::path(CACHE).and_then(fs::remove_file);
+            let _ = filesystem::path(CACHE).and_then(|path| cache::clear(&path));
             if self.preferences.source == Source::Cloud {
                 self.last = None;
-                self.last_filename = None;
+                self.last_result = "pending";
                 self.next.restore(0);
             }
         }
@@ -593,12 +614,9 @@ impl Player {
             report(Status::Syncing);
         }
         let result = match self.preferences.source {
-            Source::Local => self.local_image().map(|bytes| CheckIn {
+            Source::Local => self.local_image().map(|image| CheckIn {
                 action: None,
-                screen: Some(ScreenImage {
-                    bytes,
-                    filename: None,
-                }),
+                screen: Some(image),
                 interval: self.preferences.local_seconds,
             }),
             Source::Cloud | Source::Custom => self.remote_image(special),
@@ -610,6 +628,7 @@ impl Player {
         } = match result {
             Ok(value) => value,
             Err(error) => {
+                self.last_result = "failed";
                 self.status = if special.is_some() && error != Status::Unlinked {
                     Status::ActionFailed
                 } else {
@@ -620,6 +639,8 @@ impl Player {
                 return;
             }
         };
+        let mut changed = false;
+        self.last_result = "held";
         if action == Some(Special::SendToMe) {
             // The email acknowledgement carries no screen and no new deadline.
             self.status = Status::SendRequested;
@@ -632,15 +653,17 @@ impl Player {
             self.report_availability();
             return;
         }
-        if let Some(ScreenImage { bytes, filename }) = screen {
+        if let Some(ScreenImage { bytes, frame }) = screen {
+            self.last_result = "unchanged";
             if self.last.as_deref() != Some(&bytes) {
                 if self.active {
-                    report_image(&bytes);
+                    report_image(&bytes, frame);
                 }
                 self.last = Some(bytes);
+                changed = true;
+                self.last_result = "updated";
             }
             self.temporary_screen = action == Some(Special::Identify);
-            self.last_filename = filename;
         }
         self.status = if self.last.is_some() {
             Status::Current
@@ -651,23 +674,14 @@ impl Player {
         if self.preferences.source == Source::Cloud
             && !self.temporary_screen
             && let Some(image) = &self.last
-            && image.len() <= CACHE_LIMIT
+            && let Err(err) = filesystem::path(CACHE)
+                .and_then(|path| cache::save(&path, deadline, image, changed))
         {
-            use std::io::Write as _;
-            let _ = (|| -> io::Result<()> {
-                let pending = filesystem::path(NEXT_CACHE)?;
-                let mut file = File::create(&pending)?;
-                file.write_all(&[1])?;
-                file.write_all(&deadline.to_le_bytes())?;
-                file.write_all(image)?;
-                file.sync_all()?;
-                drop(file);
-                fs::rename(pending, filesystem::path(CACHE)?)
-            })();
+            eprintln!("TRMNL cache save failed ({err})");
         }
     }
 
-    fn local_image(&mut self) -> Result<Vec<u8>, Status> {
+    fn local_image(&mut self) -> Result<ScreenImage, Status> {
         let directory = filesystem::path(PLAYLIST_DIRECTORY).map_err(|_| Status::Empty)?;
         let _ = fs::create_dir_all(&directory);
         let mut files: Vec<PathBuf> = fs::read_dir(directory)
@@ -688,10 +702,10 @@ impl Player {
         let start = self.local_index % files.len();
         for index in (start..files.len()).chain(0..start) {
             if let Ok(bytes) = read_limited(&files[index], MAX_IMAGE_BYTES)
-                && Frame::decode(&bytes).is_ok()
+                && let Ok(image) = ScreenImage::decode(bytes)
             {
                 self.local_index = index + 1;
-                return Ok(bytes);
+                return Ok(image);
             }
         }
         Err(Status::Invalid)
@@ -756,13 +770,11 @@ impl Player {
             })?;
         let interval = display.refresh_seconds;
         let action = display.action;
-        let unchanged = action.is_none()
-            && !self.temporary_screen
-            && display.filename.is_some()
-            && display.filename == self.last_filename;
+        // The server can reuse a filename for new artwork. Only the bytes
+        // establish equality. A schedule-only reply still needs no download.
         let Some(url) = display
             .image_url
-            .filter(|_| action != Some(Special::SendToMe) && !unchanged)
+            .filter(|_| action != Some(Special::SendToMe))
         else {
             return Ok(CheckIn {
                 action,
@@ -772,11 +784,7 @@ impl Player {
         };
         let image = network::download(url, MAX_IMAGE_BYTES, |_| custom)
             .map_err(|_| Status::Offline)
-            .and_then(|bytes| {
-                Frame::decode(&bytes)
-                    .map(|_| bytes)
-                    .map_err(|_| Status::Invalid)
-            });
+            .and_then(ScreenImage::decode);
         // A Cloud identification request may arrive at a normal check-in.
         // If its artwork fails to load, show the paired ID instead of leaving
         // the previous playlist screen up with no identification feedback.
@@ -796,10 +804,7 @@ impl Player {
         }
         Ok(CheckIn {
             action,
-            screen: Some(ScreenImage {
-                bytes: image?,
-                filename: display.filename,
-            }),
+            screen: Some(image?),
             interval,
         })
     }
@@ -813,7 +818,14 @@ struct CheckIn {
 
 struct ScreenImage {
     bytes: Vec<u8>,
-    filename: Option<String>,
+    frame: Frame,
+}
+
+impl ScreenImage {
+    fn decode(bytes: Vec<u8>) -> Result<Self, Status> {
+        let frame = Frame::decode(&bytes).map_err(|_| Status::Invalid)?;
+        Ok(Self { bytes, frame })
+    }
 }
 
 fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
@@ -857,16 +869,12 @@ pub fn take_frame() -> Option<Frame> {
 }
 
 #[cfg(feature = "trmnl-x")]
-fn report_image(bytes: &[u8]) {
-    if let Ok(frame) = Frame::decode(bytes) {
-        *PENDING_FRAME.lock().unwrap() = Some(frame);
-    } else {
-        report(Status::Invalid);
-    }
+fn report_image(_bytes: &[u8], frame: Frame) {
+    *PENDING_FRAME.lock().unwrap() = Some(frame);
 }
 
 #[cfg(not(feature = "trmnl-x"))]
-fn report_image(bytes: &[u8]) {
+fn report_image(bytes: &[u8], _frame: Frame) {
     use mintley::apps::trmnl::wire::CHUNK_BYTES;
     use std::fmt::Write;
     crate::report!("MINTLEY TRMNL IMAGE {}", bytes.len());
