@@ -191,6 +191,22 @@ impl<P: Port> Link<P> {
         self.command(cmd, 5, |_| {})
     }
 
+    pub fn start_sntp(&mut self) -> Result<(), Error> {
+        self.command(br#"AT+CIPSNTPCFG=1,0,"pool.ntp.org""#, 1, |_| {})
+    }
+
+    pub fn network_time_ms(&mut self) -> Result<Option<u64>, Error> {
+        let mut seconds = None;
+        self.command(b"AT+SYSTIMESTAMP?", 1, |line| {
+            if let Some(value) = line.strip_prefix(b"+SYSTIMESTAMP:") {
+                seconds = number::<u64>(value);
+            }
+        })?;
+        Ok(seconds
+            .and_then(|s| s.checked_mul(1000))
+            .filter(|ms| crate::os::clock::valid_time(*ms)))
+    }
+
     /// A missing measurement alone does not mean the station disconnected.
     pub fn signal_rssi(&mut self) -> Result<Option<i8>, Error> {
         let mut no_ap = false;

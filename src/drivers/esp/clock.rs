@@ -13,7 +13,7 @@ const MIN_EPOCH_MS: u64 = 946_684_800_000;
 pub struct Clock {
     epoch_ms: u64,
     start: Instant,
-    offset_minutes: i16,
+    pub(crate) offset_minutes: i16,
     simulated_battery: BatteryReading,
 }
 

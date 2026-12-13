@@ -745,13 +745,34 @@ impl Player {
                 interval,
             });
         };
-        let image =
-            network::download(url, MAX_IMAGE_BYTES, |_| custom).map_err(|_| Status::Offline)?;
-        Frame::decode(&image).map_err(|_| Status::Invalid)?;
+        let image = network::download(url, MAX_IMAGE_BYTES, |_| custom)
+            .map_err(|_| Status::Offline)
+            .and_then(|bytes| {
+                Frame::decode(&bytes)
+                    .map(|_| bytes)
+                    .map_err(|_| Status::Invalid)
+            });
+        // A Cloud identification request may arrive at a normal check-in.
+        // If its artwork fails to load, show the paired ID instead of leaving
+        // the previous playlist screen up with no identification feedback.
+        if image.is_err()
+            && action == Some(Special::Identify)
+            && self
+                .identity
+                .link
+                .as_ref()
+                .is_some_and(|link| link.friendly_id.is_some())
+        {
+            return Ok(CheckIn {
+                action,
+                screen: None,
+                interval,
+            });
+        }
         Ok(CheckIn {
             action,
             screen: Some(ScreenImage {
-                bytes: image,
+                bytes: image?,
                 filename: display.filename,
             }),
             interval,

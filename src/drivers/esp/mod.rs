@@ -20,6 +20,8 @@ pub mod panel;
 pub mod reports;
 pub mod resources;
 pub mod system;
+#[cfg(feature = "trmnl-x")]
+pub(crate) mod time_sync;
 #[cfg(not(feature = "trmnl-x"))]
 pub mod touchbar;
 #[cfg(not(feature = "trmnl-x"))]

@@ -1,6 +1,7 @@
 pub mod app_ui;
 pub mod apps;
 pub mod background;
+pub mod clock;
 pub mod completion;
 pub mod display;
 pub mod filesystem;

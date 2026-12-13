@@ -736,6 +736,34 @@ fn open_special(session: &mut Session) {
 }
 
 #[test]
+fn a_website_identification_can_interrupt_and_resume_the_playlist() {
+    let mut session = paired_player(true);
+    let _ = session.input(Input::Back);
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL STATE current").unwrap());
+    assert!(matches!(
+        session.next_frame(NOW).unwrap().screen,
+        Screen::App(_)
+    ));
+
+    // The ordinary display check-in can return Identify without a local request.
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL STATE identified").unwrap());
+    let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(player.title, "ABC123");
+    assert_eq!(player.message, "TRMNL Friendly ID");
+    assert_eq!(
+        session.gesture(Gesture::Tap(Zone::Center)),
+        Effect::Trmnl(wire::NEXT.into())
+    );
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL STATE current").unwrap());
+    let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(player.title, "TRMNL");
+}
+
+#[test]
 fn identify_runs_once_and_can_show_the_id_without_a_download() {
     let mut session = paired_player(true);
     open_special(&mut session);

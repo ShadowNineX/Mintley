@@ -43,8 +43,8 @@ fn only_the_action_field_requests_identification_on_a_cloud_check_in() {
     assert!(Display::parse_for(json, Source::Custom, Some(Special::Identify)).is_err());
     let image =
         br#"{"action":"identify","image_url":"https://assets.example/id.png","refresh_rate":300}"#;
-    for requested in [Special::Identify, Special::GuestMode] {
-        let reply = Display::parse_for(image, Source::Cloud, Some(requested)).unwrap();
+    for requested in [None, Some(Special::Identify), Some(Special::GuestMode)] {
+        let reply = Display::parse_for(image, Source::Cloud, requested).unwrap();
         assert_eq!(reply.action, Some(Special::Identify));
         assert!(reply.image_url.is_some());
         assert_eq!(reply.refresh_seconds, 300);

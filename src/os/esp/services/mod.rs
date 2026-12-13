@@ -5,6 +5,7 @@ pub(super) mod shell;
 pub(super) mod ssh;
 pub(super) mod storage;
 mod terminal;
+pub(in crate::os) mod time;
 #[cfg(feature = "trmnl-x")]
 pub(super) mod usb_shell;
 

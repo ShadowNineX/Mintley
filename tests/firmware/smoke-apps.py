@@ -313,6 +313,8 @@ async def smoke_ssh(clock_package=None):
             assert b"reboot [bootloader]" in await ssh("help reboot")
             assert await ssh("clear") == b"\x1b[H\x1b[2J\x1b[3J"
             assert await ssh("/bin/clear -x") == b"\x1b[H\x1b[2J"
+            assert b"+0000 (system)" in await ssh("date -u")
+            assert b"(system)" in await ssh("/bin/date")
             assert b"Usage: reboot" in await ssh("reboot invalid", code=2)
             assert b"physical TRMNL X" in await ssh("reboot bootloader", code=1)
             assert b"invalid option" in await ssh("ls -z", code=2)

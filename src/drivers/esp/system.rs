@@ -7,6 +7,17 @@ pub fn restart() -> ! {
     unsafe { sys::esp_restart() }
 }
 
+pub fn calendar(seconds: i64) -> Option<sys::tm> {
+    let seconds = sys::time_t::try_from(seconds).ok()?;
+    let mut result = std::mem::MaybeUninit::uninit();
+    // gmtime_r writes only the caller's buffer. Avoid a process-wide TZ
+    // change while the shell and user apps run on other FreeRTOS tasks.
+    if unsafe { sys::gmtime_r(&seconds, result.as_mut_ptr()) }.is_null() {
+        return None;
+    }
+    Some(unsafe { result.assume_init() })
+}
+
 #[cfg(feature = "trmnl-x")]
 pub fn set_time(ms: u64) -> std::io::Result<()> {
     let time = sys::timeval {

@@ -39,6 +39,7 @@ struct Board {
     radio: Radio,
     player: trmnl::App,
     monitor: ServiceMonitor,
+    clock: super::services::time::Clock,
     flash_requested: bool,
 }
 
@@ -114,7 +115,7 @@ impl Board {
         Ok(())
     }
 
-    fn update(&mut self, now: u64, elapsed: Duration, offset: i16) -> io::Result<()> {
+    fn update(&mut self, now: u64, elapsed: Duration) -> io::Result<()> {
         self.event(now, Event::Tick)?;
         let awake = !self.device.is_asleep();
         let system = self.monitor.update(
@@ -125,12 +126,14 @@ impl Board {
             wifi::rssi,
         );
         super::services::radio::console::signal(system.wifi_rssi);
+        self.clock.poll(elapsed, awake && system.wifi_online);
         self.player.set_system(system);
         if awake {
+            let offset = self.clock.offset_minutes(now);
             let mut status =
                 DeviceStatus::at(now, offset, system.battery.percent, system.wifi_online)
                     .with_wifi_rssi(system.wifi_rssi);
-            if now < setup::MIN_EPOCH_MS {
+            if !mintley::os::clock::valid_time(now) {
                 status.minute = None;
             }
             self.session.status(status);
@@ -172,6 +175,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         apps,
         player: trmnl::App::start(),
         monitor: ServiceMonitor::default(),
+        clock: super::services::time::Clock::open(),
         flash_requested: false,
     };
     board.session.enable_flash_mode();
@@ -208,7 +212,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         if touching {
             idle.activity(ms);
         }
-        board.update(now, elapsed, setup.offset())?;
+        board.update(now, elapsed)?;
         let requested = reboot::pending();
         if requested.is_some() || std::mem::take(&mut board.flash_requested) {
             // Never interrupt an SSH upload or a playlist cache commit.

@@ -31,6 +31,8 @@ Use `ls -lah` for a long listing with dot files and human-readable sizes. `-A` o
 
 `clear` homes the cursor and erases the visible terminal and scrollback where supported. `clear -x` retains scrollback. **Ctrl+L** clears the screen and redraws your unfinished line. None of these refresh the e-paper panel.
 
+Use `date` for the local clock or `date -u` for UTC. Both show the offset and time source. On the X, `SNTP` confirms [network time](hardware.md#operation), `USB` indicates a manual time setting and `system` indicates a valid clock without a recorded sync this boot.
+
 Use `reboot` to restart Mintley. On an X, `reboot bootloader` enters [USB flash mode](hardware.md#updating-mintley-or-restoring-stock) without writing firmware. Finish uploads first. The OS waits for the shell to close before restarting. Release the USB client with Ctrl+] before connecting a flasher. The emulator rejects USB bootloader mode.
 
 Press **Tab** at the end of the line to complete a command, installed app, subcommand or path. Tab extends a shared prefix. Press it again to list up to 64 candidates. For example, type `wi`, Tab, `sta`, Tab and Enter to check Wi-Fi status. Tab never submits the command.

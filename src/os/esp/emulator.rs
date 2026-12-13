@@ -14,6 +14,7 @@ use services::{radio, reboot, shell, ssh};
 pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     let console = uart::Console::open()?;
     let clock = clock::Clock::start(&console)?;
+    services::time::set_offset(clock.offset_minutes);
     let mut device = Device::boot(storage::FlashStorage::open()?)?;
     let mut apps = app_runtime::AppHost::open(bundled_apps);
     let mut radio = radio::Radio::open();

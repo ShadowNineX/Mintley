@@ -1,40 +1,23 @@
 //! Optional local provisioning. The OS never waits for a USB handshake.
 use super::{Board, ssh};
-use crate::drivers::system;
 use crate::drivers::usb::Console;
-use crate::os::Preferences;
 use crate::os::services::usb_shell;
-
-pub(super) const MIN_EPOCH_MS: u64 = 946_684_800_000;
 
 pub(super) struct Setup {
     usb: Option<Console>,
     shell: Option<std::thread::JoinHandle<()>>,
     line: Vec<u8>,
-    offset: i16,
 }
 
 impl Setup {
     pub fn open() -> Self {
-        let offset = Preferences::open("mintley")
-            .and_then(|nvs| nvs.key("utc_offset").get::<u32>())
-            .ok()
-            .flatten()
-            .map(|value| value as i16)
-            .filter(|v| (-720..=840).contains(v))
-            .unwrap_or_default();
         Self {
             usb: Console::open()
                 .inspect_err(|err| eprintln!("USB unavailable ({err})"))
                 .ok(),
             shell: None,
             line: Vec::new(),
-            offset,
         }
-    }
-
-    pub fn offset(&self) -> i16 {
-        self.offset
     }
 
     pub fn poll(&mut self, board: &mut Board) -> bool {
@@ -58,8 +41,8 @@ impl Setup {
                         && let Ok(line) = std::str::from_utf8(&self.line)
                     {
                         if let Some(time) = line.strip_prefix('@') {
-                            if let Some(offset) = set_time(time) {
-                                self.offset = offset;
+                            if board.clock.set_usb(time).is_some() {
+                                println!("MINTLEY X time set");
                             }
                         } else if line == "~shell" && !board.device.is_asleep() {
                             let rest = &bytes[index + 1..count];
@@ -92,24 +75,4 @@ impl Setup {
     pub fn shell_active(&self) -> bool {
         self.shell.is_some()
     }
-}
-
-fn set_time(line: &str) -> Option<i16> {
-    let (epoch, offset) = line.split_once(' ')?;
-    let ms = epoch
-        .parse::<u64>()
-        .ok()
-        .filter(|v| (MIN_EPOCH_MS..4_102_444_800_000).contains(v))?;
-    let offset = offset
-        .parse::<i16>()
-        .ok()
-        .filter(|v| (-720..=840).contains(v))?;
-    system::set_time(ms).ok()?;
-    if Preferences::open("mintley")
-        .and_then(|prefs| prefs.key("utc_offset").set(offset as u32))
-        .is_err()
-    {
-        eprintln!("UTC offset changed until restart only");
-    }
-    Some(offset)
 }

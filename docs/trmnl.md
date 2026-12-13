@@ -47,7 +47,13 @@ Open **TRMNL** from the launcher. Tap the right end of the touchbar for **Settin
 
 An offline action opens Wi-Fi settings. After reconnecting, select the action again. Each selection requests one [X special function](https://help.trmnl.com/en/articles/9672080-special-functions). Scheduled check-ins and retries never repeat that request. If an email request times out, check your inbox before sending again.
 
-Mintley follows the X's [request headers](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/lib/trmnl/src/api-client/request_headers.cpp) and [display response handling](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/src/display_session.cpp). A website identification request takes effect when the app next checks in. The response field `special_function` describes a preference. Only `action` acknowledges an operation. Website commands never trigger device resets or firmware updates.
+Mintley follows the X's [request headers](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/lib/trmnl/src/api-client/request_headers.cpp) and [display response handling](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/src/display_session.cpp). The response field `special_function` describes a preference. Only `action` acknowledges an operation. Website commands never trigger device resets or firmware updates.
+
+### Test Identify from the website
+
+Connect the paired X to Wi-Fi, open the **TRMNL** app with **TRMNL Cloud** selected and click **Identify** on the website. Leave the player open until its next [display check-in](https://trmnl.com/api-docs), or tap **Next** on the center of the touchbar to check now. **Next** can advance the playlist.
+
+If TRMNL replies with `"action":"identify"`, the player shows the identification image. When the image is missing or fails to load, the player can show the saved Friendly ID instead. The request cannot wake a sleeping X. Background refresh can receive a response while another app is open. It leaves that app on screen, and a later check-in can replace the identification screen.
 
 ## Pair a separate device on TRMNL.com
 
@@ -86,7 +92,7 @@ Set plugin **Text Scale**, **Theme**, **Font Family**, and **Screen Rotation** o
 
 A built-in app can register a Settings entry with `AppId::settings_title`. TRMNL registers Source, Refresh rate, Fullscreen, Background refresh, Image rotation, Pair with TRMNL for Cloud, and Device information. The sideloaded Wasm ABI supports notifications. Settings registration currently applies to built-in apps. [App platform](app-platform.md)
 
-The status bar shows local time, Wi-Fi signal, and battery percentage when there is a reading. The Wi-Fi icon uses the measured signal strength when available. The simulator defaults to 100%. For a different reading in the ESP emulator, set `MINTLEY_SIM_BATTERY` when launching it. The ESP emulator inherits the launcher's UTC offset. The real-board gauge reader is behind the `trmnl-x` build feature and needs verification on the physical board. The preview updates the clock by the minute while awake.
+The status bar shows local time, Wi-Fi signal, and battery percentage when there is a reading. The Wi-Fi icon uses the measured signal strength when available. The simulator defaults to 100%. For a different reading in the ESP emulator, set `MINTLEY_SIM_BATTERY` when launching it. The [X clock](hardware.md#operation) syncs over Wi-Fi and defaults to Stockholm time. The ESP emulator inherits the launcher's UTC offset. The real-board gauge reader is behind the `trmnl-x` build feature and needs verification on the physical board. The preview updates the clock by the minute while awake.
 
 ## Mintley update service
 

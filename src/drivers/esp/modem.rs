@@ -66,6 +66,27 @@ pub(crate) fn online() -> bool {
     ONLINE.load(SeqCst)
 }
 
+/// Never occupy the modem while waiting for an NTP response. A concurrent
+/// transfer owns the UART until it finishes, so defer sampling in that case.
+pub(crate) fn time_command(start: bool) -> Result<Option<u64>, Error> {
+    let mut radio = RADIO.try_lock().map_err(|_| Error::Io)?;
+    let link = radio
+        .link
+        .as_mut()
+        .filter(|link| link.online)
+        .ok_or(Error::Io)?;
+    let result = if start {
+        link.start_sntp().map(|_| None)
+    } else {
+        link.network_time_ms()
+    };
+    if !link.online {
+        radio.lost();
+        return Err(Error::Io);
+    }
+    result
+}
+
 pub(crate) fn rssi() -> Option<i8> {
     let mut radio = RADIO.try_lock().ok()?;
     let link = radio.link.as_mut()?;

@@ -31,6 +31,21 @@ fn from_reply(rx: &[u8]) -> Link<Capture<'_>> {
 }
 
 #[test]
+fn c5_uses_utc_and_rejects_unsynchronized_or_invalid_timestamps() {
+    let mut link = from_reply(b"OK\r\n+TIME_UPDATED\r\n+SYSTIMESTAMP:1797157017\r\nOK\r\n");
+    link.start_sntp().unwrap();
+    assert_eq!(link.network_time_ms(), Ok(Some(1_797_157_017_000)));
+    assert_eq!(
+        link.port.tx,
+        b"AT+CIPSNTPCFG=1,0,\"pool.ntp.org\"\r\nAT+SYSTIMESTAMP?\r\n"
+    );
+    for bad in ["0", "bad", "18446744073709551615", "4102444800"] {
+        let reply = format!("+SYSTIMESTAMP:{bad}\r\nOK\r\n");
+        assert_eq!(from_reply(reply.as_bytes()).network_time_ms(), Ok(None));
+    }
+}
+
+#[test]
 fn scan_preserves_literal_ssids_band_and_signal() {
     let ap = scan_result(br#"+CWLAP:(3,"my,"net\","bad","00:01:02:03:04:05",36)"#);
     assert!(ap.is_none());
