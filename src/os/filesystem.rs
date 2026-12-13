@@ -1,14 +1,14 @@
 //! Public Unix namespace shared by the shell and SFTP. Private app records,
 //! device keys and the wear-leveling mount are outside this root.
-use std::{ffi::CStr, fs, io, path::Path};
+use std::{
+    ffi::CStr,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 pub const ROOT: &str = "/data/root";
 pub const HOME: &CStr = c"/home";
 pub const SEARCH_PATH: &CStr = c"/bin:/usr/bin";
-pub const COMMANDS: &[&str] = &[
-    "apps", "cat", "cd", "cp", "echo", "head", "help", "ls", "mkdir", "mv", "printf", "pwd", "rm",
-    "tail", "wc",
-];
 pub const MAX_PATH: usize = 255 - ROOT.len();
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -51,6 +51,20 @@ pub fn resolve(cwd: &str, name: &str) -> Result<String, PathError> {
     Ok(result)
 }
 
+/// Translate an absolute Mintley path at the ESP-IDF filesystem boundary.
+/// Even a parent reference from the root stays inside the public namespace.
+pub fn path(name: &str) -> io::Result<PathBuf> {
+    if !name.starts_with('/') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected absolute path",
+        ));
+    }
+    let name = resolve("/", name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid Mintley path"))?;
+    Ok(Path::new(ROOT).join(&name[1..]))
+}
+
 /// Only canonical, user-facing paths can be writable. Managed directories and
 /// generated launchers are changed by the package manager alone.
 pub fn writable(path: &str) -> bool {
@@ -63,7 +77,7 @@ pub fn writable(path: &str) -> bool {
         && !path.eq_ignore_ascii_case("/etc/os-release")
 }
 
-pub fn provision(root: &Path) -> io::Result<()> {
+pub fn provision<'a>(root: &Path, commands: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
     for directory in [
         "bin",
         "usr/bin",
@@ -74,7 +88,7 @@ pub fn provision(root: &Path) -> io::Result<()> {
     ] {
         fs::create_dir_all(root.join(directory))?;
     }
-    for name in COMMANDS {
+    for name in commands {
         ensure(
             &root.join("bin").join(name),
             &format!("Mintley built-in command: {name}\n"),

@@ -8,7 +8,9 @@ use std::{
 
 use esp_idf_sys::EspError;
 use mintley::os::keyboard::{self, Action as KeyboardAction, Keyboard};
+use mintley::os::wire::Radio as Kind;
 
+mod power;
 use crate::drivers::{ble, wifi};
 use crate::os::storage::KeyboardSettings;
 
@@ -39,6 +41,8 @@ struct WifiKeyboard {
 
 #[derive(Default)]
 pub struct Radio {
+    wifi_off: bool,
+    ble_off: bool,
     #[cfg(not(feature = "trmnl-x"))]
     line: Option<Line>,
     keyboard: Option<WifiKeyboard>,
@@ -59,11 +63,13 @@ impl Radio {
     }
 
     pub fn wifi_online(&self) -> bool {
-        wifi::online()
+        !self.wifi_off && wifi::online()
     }
 
     pub fn open() -> Self {
-        Self::default()
+        let mut service = Self::default();
+        service.load_power();
+        service
     }
 
     #[cfg(not(feature = "trmnl-x"))]
@@ -108,6 +114,12 @@ impl Radio {
 
     pub fn command(&mut self, bytes: &[u8]) {
         match bytes {
+            b"wp:0" => self.set_power(Kind::Wifi, false),
+            b"wp:1" => self.set_power(Kind::Wifi, true),
+            b"bp:0" => self.set_power(Kind::Ble, false),
+            b"bp:1" => self.set_power(Kind::Ble, true),
+            [b'w' | b'k', ..] if self.wifi_off => self.report_power(Kind::Wifi, ""),
+            [b'b', ..] if self.ble_off => self.report_power(Kind::Ble, ""),
             b"ws" if self.start_wifi() => wifi_result(wifi::scan()),
             b"wd" if self.station_started => wifi_result(wifi::disconnect()),
             b"wd" => crate::report!("MINTLEY RADIO WIFI STATE idle"),
@@ -188,6 +200,10 @@ impl Radio {
     }
 
     fn start_wifi(&mut self) -> bool {
+        if self.wifi_off {
+            self.report_power(Kind::Wifi, "");
+            return false;
+        }
         if !self.station_started {
             // NVS is initialized before the application begins reading radio commands.
             let result = wifi::start();
@@ -214,6 +230,10 @@ impl Radio {
     }
 
     fn start_ble(&mut self) -> bool {
+        if self.ble_off {
+            self.report_power(Kind::Ble, "");
+            return false;
+        }
         if self.ble_started {
             return true;
         }
@@ -227,7 +247,7 @@ impl Radio {
 
     #[cfg(not(feature = "trmnl-x"))]
     fn start_probe(&mut self) {
-        if self.probe_started || !self.station_started {
+        if self.probe_started || !self.station_started || self.wifi_off {
             return;
         }
         match thread::Builder::new().stack_size(4096).spawn(|| {

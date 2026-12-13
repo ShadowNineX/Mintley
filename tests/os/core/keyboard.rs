@@ -3,11 +3,31 @@ extern crate std;
 use super::*;
 
 #[test]
-fn focus_wraps_rows_and_skips_missing_keys() {
+fn horizontal_movement_wraps_inside_each_visible_row() {
+    for locale in [Locale::Us, Locale::Swedish] {
+        for mode in [Mode::Lower, Mode::Upper, Mode::Symbols] {
+            let mut input = Keyboard::new(locale);
+            input.state.mode = mode;
+            for row in 0..ROW_COUNT {
+                let first = (row * COLUMNS) as i32;
+                let len = input.state().row_len(row) as i32;
+                input.state.focus = first;
+                input.move_focus(-1);
+                assert_eq!(input.state().focus, first + len - 1);
+                input.move_focus(1);
+                assert_eq!(input.state().focus, first);
+                input.move_focus(len * 3 + 1);
+                assert_eq!(input.state().focus, first + 1);
+            }
+            assert!(input.password().is_empty());
+        }
+    }
+}
+
+#[test]
+fn swipe_changes_rows_and_clamps_to_the_last_visible_key() {
     let mut input = Keyboard::default();
-    input.move_focus(-11);
-    assert_eq!(input.state().focus, 54);
-    input.move_focus(1);
+    input.move_row(-1);
     assert_eq!(input.state().focus, 0);
     input.move_focus(9);
     input.move_row(2);

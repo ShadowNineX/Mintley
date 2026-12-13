@@ -4,7 +4,7 @@ pub mod ble;
 pub mod clock;
 pub mod http;
 #[cfg(feature = "trmnl-x")]
-mod i2c;
+pub(crate) mod i2c;
 #[cfg(feature = "trmnl-x")]
 pub mod iqs323;
 #[cfg(feature = "trmnl-x")]

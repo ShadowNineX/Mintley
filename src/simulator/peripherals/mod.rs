@@ -23,6 +23,10 @@ impl PreviewDisplay {
     pub fn pixels(&self) -> &[u32] {
         self.panel.pixels()
     }
+
+    pub fn preview(&mut self, enabled: bool) {
+        self.panel.preview(enabled);
+    }
 }
 
 impl DisplayDriver for PreviewDisplay {

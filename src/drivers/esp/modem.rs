@@ -148,6 +148,13 @@ pub(crate) fn prepare_sleep() -> Result<(), EspError> {
     RADIO.try_lock().map_err(|_| busy())?.power_down()
 }
 
+pub(crate) fn power_off() -> Result<(), EspError> {
+    let mut radio = RADIO.try_lock().map_err(|_| busy())?;
+    radio.resume_command = None;
+    radio.networks.clear();
+    radio.power_down()
+}
+
 pub(crate) fn take_resume_command() -> Result<Option<Vec<u8>>, EspError> {
     Ok(RADIO.try_lock().map_err(|_| busy())?.resume_command.take())
 }

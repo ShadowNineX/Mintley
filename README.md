@@ -27,7 +27,7 @@ Once Focus Timer is open, it uses these controls.
 
 Press `S` in Focus Timer to toggle simulated sleep. The panel holds its last frame while asleep. The first touch gesture then wakes the timer. Press `Esc` to go back one level or close the window from Home. The touchbar senses movement along one axis. In landscape that means left and right along the bar. [Azoteq IQS323 datasheet](https://www.azoteq.com/images/stories/pdf/IQS323-datasheet.pdf#page=24)
 
-A running timer uses a saved wall-clock deadline, so elapsed time counts while the emulator is asleep or closed. A paused timer keeps its exact remaining time. The display rounds remaining time up to whole minutes and redraws when that minute or the timer status changes. The preview retains pixels between updates and models partial refresh latency and a full invert, clear, and repaint. Its waveform timings are approximations. For a timer-only development preview, `cargo run --locked -- --native [state-file]` defaults to `.mintley/focus.state`.
+A running timer uses a saved wall-clock deadline, so elapsed time counts while the emulator is asleep or closed. A paused timer keeps its exact remaining time. The display rounds remaining time up to whole minutes and redraws when that minute or the timer status changes. The simulator shares the [X refresh policy and pixel masks](docs/display-hardware.md). Navigation uses quick monochrome changes and returns to 16 grays after 2.5 seconds of quiet, or 5 seconds on the keyboard. Timing is approximate. For a timer-only development preview, `cargo run --locked -- --native [state-file]` defaults to `.mintley/focus.state`.
 
 ## ESP32-S3 emulator
 
@@ -55,14 +55,15 @@ The ESP32-S3 runs the timer, gesture actions, and persistence under ESP-IDF and 
 
 ### Wi-Fi and Bluetooth LE
 
-Start `cargo run --locked`, then open **Settings** from Home or press `N`. Pick **Wi-Fi** or **Bluetooth LE**, choose **Scan**, and select a result to connect. Use **Disconnect** to end that connection.
+Start `cargo run --locked`, then open **Settings** from Home or press `N`. Pick **Wi-Fi** or **Bluetooth LE**, choose **Scan**, and select a result to connect. Use **Disconnect** to end that connection. Each radio has its own persistent power switch. From **Scan**, tap left to select the switch, then center to toggle it. Enabling a radio allows it to start on demand. Stop SSH and finish transfers before turning Wi-Fi off.
 
 | Input | Move focus | Change page or keyboard row | Activate | Back |
 | --- | --- | --- | --- | --- |
-| Touchbar | Tap left or right | Swipe along the bar | Tap center | Hold center |
+| Touchbar in menus | Tap left or right | Swipe along the bar | Tap center | Hold center |
+| Touchbar while typing | Tap left or right within the row | Swipe left for the previous row or right for the next | Hold center for 600 ms | Choose Cancel and hold center |
 | Physical keyboard | Arrow keys or Tab | Page Up / Page Down, or Up / Down for keyboard rows | Enter | Esc |
 
-Protected Wi-Fi networks open the masked on-screen keyboard. The ESP firmware handles focus, editing, and submission. Select **US** or **Svenska** to switch layouts. The device saves that choice across restarts. The Swedish layout includes `å`, `ä`, and `ö`. Use **Shift**, **Symbols**, **Space**, and **Delete** as needed, then select **Connect**. Physical keyboard input also accepts Unicode. Mintley sends the entered UTF-8 bytes unchanged, so the access point must support its configured passphrase. [ESP-IDF station configuration](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/api-reference/network/esp_wifi.html#_CPPv417wifi_sta_config_t)
+Protected Wi-Fi networks open the masked on-screen keyboard. Brief center taps do nothing here. Hold left to erase one character without moving focus. Side taps wrap within the current row. The ESP firmware handles focus, editing, and submission. Select **US** or **Svenska** to switch layouts. The device saves that choice across restarts. The Swedish layout includes `å`, `ä`, and `ö`. Use **Shift**, **Symbols**, **Space**, and **Delete** as needed, then select **Connect**. Physical keyboard input also accepts Unicode. Mintley sends the entered UTF-8 bytes unchanged, so the access point must support its configured passphrase. [ESP-IDF station configuration](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/api-reference/network/esp_wifi.html#_CPPv417wifi_sta_config_t)
 
 For the US keyboard demo, run `cargo run --locked -- --esp --secure-wifi` and join `Mintley-Sim` with the public demo password `mintley-demo`. For the Swedish demo, use `--swedish-wifi` and the public demo password `mintley-åÄö`.
 
@@ -151,7 +152,15 @@ The entry point in `src/firmware/src/main.rs` links ESP-IDF and starts Mintley's
 - `firmware/dependencies/breezybox` selects BreezyBox's parser and file commands. It uses the upstream headers and scopes filesystem symbol remapping to those sources. The shell session and filesystem callbacks live in Rust.
 - `firmware/dependencies/wolfssh` selects the wolfSSH and wolfCrypt sources and settings used for the device's SSH and SFTP service.
 
-## Before hardware bring-up
+## TRMNL X hardware and USB shell
+
+With Mintley running, use PowerShell at the project root. Only one terminal can hold COM3.
+
+```powershell
+& .\target\esp-tools\windows\Scripts\python.exe -B .\firmware\tools\usb_shell.py --port COM3
+```
+
+The [USB admin console](docs/hardware.md#windows-usb-shell) requires physical access and no password. Use `exit` and Ctrl+] before flashing. See [app-only updates and stock recovery](docs/hardware.md#updating-mintley-or-restoring-stock).
 
 Build the standalone target with `bash firmware/build.sh --board`. Read the [hardware and recovery checklist](docs/hardware.md) first. This command only creates local artifacts.
 

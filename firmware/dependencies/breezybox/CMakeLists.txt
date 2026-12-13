@@ -18,7 +18,6 @@ if (NOT CMAKE_BUILD_EARLY_EXPANSION)
         "${BREEZYBOX}/cmd/cat.c"
         "${BREEZYBOX}/cmd/cp.c"
         "${BREEZYBOX}/cmd/head.c"
-        "${BREEZYBOX}/cmd/ls.c"
         "${BREEZYBOX}/cmd/mkdir.c"
         "${BREEZYBOX}/cmd/mv.c"
         "${BREEZYBOX}/cmd/printf.c"

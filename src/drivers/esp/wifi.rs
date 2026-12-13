@@ -21,7 +21,6 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
 /// Requests on either radio must finish before the board can power it down.
-#[cfg(feature = "trmnl-x")]
 pub(crate) static TRANSFERS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 pub fn online() -> bool {
@@ -63,7 +62,6 @@ pub fn new_local_mac() -> [u8; 6] {
 }
 static SCANNING: AtomicBool = AtomicBool::new(false);
 static RETRIES: AtomicU32 = AtomicU32::new(0);
-#[cfg(feature = "trmnl-x")]
 static S3_STARTED: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "trmnl-x")]
 static RESUME_S3: AtomicBool = AtomicBool::new(false);
@@ -108,12 +106,11 @@ pub fn start() -> Result<(), EspError> {
             ptr::null_mut(),
         ))?;
         #[cfg(not(feature = "trmnl-x"))]
-        EspError::convert(sys::esp_wifi_start())?;
+        start_s3()?;
         Ok(())
     }
 }
 
-#[cfg(feature = "trmnl-x")]
 fn start_s3() -> Result<(), EspError> {
     if !S3_STARTED.load(SeqCst) {
         EspError::convert(unsafe { sys::esp_wifi_start() })?;
@@ -122,13 +119,40 @@ fn start_s3() -> Result<(), EspError> {
     Ok(())
 }
 
-#[cfg(feature = "trmnl-x")]
 fn stop_s3() -> Result<(), EspError> {
     if S3_STARTED.load(SeqCst) {
         EspError::convert(unsafe { sys::esp_wifi_stop() })?;
         S3_STARTED.store(false, SeqCst);
         ONLINE.store(false, SeqCst);
     }
+    Ok(())
+}
+
+/// Turn off Wi-Fi while retaining the initialized station and event handlers.
+pub fn power_off() -> Result<(), EspError> {
+    let _transfers = TRANSFERS
+        .try_write()
+        .map_err(|_| EspError::from_infallible::<{ sys::ESP_ERR_INVALID_STATE as i32 }>())?;
+    if SCANNING.load(SeqCst) {
+        return Err(EspError::from_infallible::<
+            { sys::ESP_ERR_INVALID_STATE as i32 },
+        >());
+    }
+    #[cfg(feature = "trmnl-x")]
+    {
+        if JOINING.load(SeqCst) || leaving_c5() {
+            return Err(modem::busy());
+        }
+        modem::power_off()?;
+        RESUME_S3.store(false, SeqCst);
+    }
+    let wanted = WANTED.swap(false, SeqCst);
+    if let Err(error) = stop_s3() {
+        WANTED.store(wanted, SeqCst);
+        return Err(error);
+    }
+    ONLINE.store(false, SeqCst);
+    RETRIES.store(0, SeqCst);
     Ok(())
 }
 
@@ -218,11 +242,11 @@ pub fn scan() -> Result<(), EspError> {
         let connected = modem::online();
         let result = worker(move || {
             if modem::scan(MAX_SCAN_RESULTS).is_ok() {
-                SCANNING.store(false, SeqCst);
                 report_scan_complete();
-            } else if connected || start_s3().and_then(|_| scan_s3()).is_err() {
                 SCANNING.store(false, SeqCst);
+            } else if connected || start_s3().and_then(|_| scan_s3()).is_err() {
                 crate::report!("MINTLEY RADIO WIFI STATE error Scan failed");
+                SCANNING.store(false, SeqCst);
             }
         });
         if result.is_err() {
@@ -231,7 +255,13 @@ pub fn scan() -> Result<(), EspError> {
         result
     }
     #[cfg(not(feature = "trmnl-x"))]
-    scan_s3()
+    {
+        let result = start_s3().and_then(|_| scan_s3());
+        if result.is_err() {
+            SCANNING.store(false, SeqCst);
+        }
+        result
+    }
 }
 
 fn scan_s3() -> Result<(), EspError> {
@@ -297,6 +327,8 @@ pub fn connect(ssid: &[u8], password: &[u8]) -> Result<(), EspError> {
         }
         start_s3()?;
     }
+    #[cfg(not(feature = "trmnl-x"))]
+    start_s3()?;
     station.ssid[..ssid.len()].copy_from_slice(ssid);
     station.password[..password.len()].copy_from_slice(password);
     station.threshold.authmode = if password.is_empty() {
@@ -426,8 +458,8 @@ fn report_scan(succeeded: bool) {
     };
     let Some(records) = result else {
         unsafe { sys::esp_wifi_clear_ap_list() };
-        SCANNING.store(false, SeqCst);
         crate::report!("MINTLEY RADIO WIFI STATE error Scan failed");
+        SCANNING.store(false, SeqCst);
         return;
     };
     for record in records {
@@ -445,8 +477,8 @@ fn report_scan(succeeded: bool) {
             );
         }
     }
-    SCANNING.store(false, SeqCst);
     report_scan_complete();
+    SCANNING.store(false, SeqCst);
 }
 
 fn report_scan_complete() {

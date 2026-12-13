@@ -6,7 +6,7 @@ use mintley::os::apps::{Failure, MAX_MODULE_BYTES};
 const EMULATOR_HOST: &str = "10.0.2.1";
 static LOCAL_HTTP: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn enable_local_http() {
+pub(in crate::os) fn enable_local_http() {
     LOCAL_HTTP.store(true, Ordering::Relaxed);
 }
 

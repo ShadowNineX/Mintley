@@ -255,20 +255,9 @@ impl Keyboard {
     pub fn move_focus(&mut self, delta: i32) {
         let focus = self.state.focus as usize;
         let row = focus / COLUMNS;
-        let column = focus % COLUMNS;
-        let index = (0..row).map(|row| self.state.row_len(row)).sum::<usize>() + column;
-        let count = (0..ROW_COUNT)
-            .map(|row| self.state.row_len(row))
-            .sum::<usize>();
-        let mut target = (index as i64 + i64::from(delta)).rem_euclid(count as i64) as usize;
-        for row in 0..ROW_COUNT {
-            let len = self.state.row_len(row);
-            if target < len {
-                self.state.focus = (row * COLUMNS + target) as i32;
-                break;
-            }
-            target -= len;
-        }
+        let column = (focus % COLUMNS) as i64;
+        let next = (column + i64::from(delta)).rem_euclid(self.state.row_len(row) as i64);
+        self.state.focus = (row * COLUMNS + next as usize) as i32;
     }
 
     pub fn move_row(&mut self, delta: i32) {

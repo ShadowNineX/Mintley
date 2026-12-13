@@ -4,7 +4,7 @@ use embedded_graphics::{
     pixelcolor::{Gray4, GrayColor},
     prelude::*,
 };
-use mintley::drivers::display::{HEIGHT, WIDTH};
+use mintley::drivers::display::{DisplayDriver, FrameUpdate, HEIGHT, WIDTH};
 use mintley::os::{display::Bitmap, status::DeviceStatus, timer::View};
 use mintley::ui::{
     AppCard, AppCardKind, AppTile, AppView, AppsView, Control, HomeView, KeyRow, Panel,
@@ -14,6 +14,7 @@ use slint::ModelRc;
 
 #[derive(Default)]
 struct PanelProbe {
+    capture: Option<Vec<u8>>,
     drawn: usize,
     card_backgrounds: [Option<Gray4>; 4],
     levels: [usize; 16],
@@ -26,6 +27,17 @@ struct PanelProbe {
     top_center: Option<Gray4>,
     center: Option<Gray4>,
     toast_sample: Option<Gray4>,
+}
+
+impl DisplayDriver for PanelProbe {
+    type Target = Self;
+    type Error = Infallible;
+    fn target(&mut self) -> &mut Self {
+        self
+    }
+    fn present(&mut self, update: FrameUpdate) -> Result<bool, Infallible> {
+        Ok(update != FrameUpdate::Unchanged)
+    }
 }
 
 impl OriginDimensions for PanelProbe {
@@ -43,6 +55,9 @@ impl DrawTarget for PanelProbe {
         I: IntoIterator<Item = Pixel<Gray4>>,
     {
         for Pixel(point, color) in pixels {
+            if let Some(frame) = &mut self.capture {
+                frame[point.y as usize * WIDTH as usize + point.x as usize] = color.luma() * 17;
+            }
             self.levels[usize::from(color.luma())] += 1;
             self.drawn += 1;
             // Sample inside each Home card, away from borders and glyphs.
@@ -122,6 +137,7 @@ fn assert_runtime_keyboard_labels(panel: &mut Panel) {
                         detail: Default::default(),
                         enabled: true,
                         action: 0,
+                        ..Control::default()
                     }][..],
                 ),
             }],
@@ -236,6 +252,17 @@ fn panel_renders_focus_and_keyboard_text() {
     );
     assert_footer_alignment(&settings, "Settings");
     assert_eq!(settings.status_divider_pixels, WIDTH);
+    let mut menu = PanelProbe {
+        capture: Some(vec![255; (WIDTH * HEIGHT) as usize]),
+        ..PanelProbe::default()
+    };
+    let mut wireless = mintley::apps::settings::Settings::default();
+    wireless.open();
+    panel.render_settings(&mut menu, wireless.view()).unwrap();
+    let frame = menu.capture.unwrap();
+    let row = &frame[320 * WIDTH as usize..321 * WIDTH as usize];
+    assert!(row[136] < 48);
+    assert!(row[930..942].iter().all(|&pixel| pixel > 160));
 
     let mut render_indicators = |percent, online, rssi| {
         panel.set_status(DeviceStatus::at(0, 0, Some(percent), online).with_wifi_rssi(rssi));
@@ -297,4 +324,26 @@ fn panel_renders_focus_and_keyboard_text() {
     panel.set_toast("");
 
     assert_runtime_keyboard_labels(&mut panel);
+
+    let mut flash = PanelProbe {
+        capture: Some(vec![255; (WIDTH * HEIGHT) as usize]),
+        ..Default::default()
+    };
+    assert!(
+        panel
+            .present(&mut flash, Some(mintley::ui::Screen::Flash), true)
+            .unwrap()
+    );
+    assert_eq!(flash.status_divider_pixels, 0);
+    assert_eq!(flash.footer_labels, [None; 3]);
+    assert!(flash.levels[1] > 10000);
+    if std::env::var_os("MINTLEY_CAPTURE_FLASH").is_some() {
+        let output = std::fs::File::create("target/flash-screen.png").unwrap();
+        let mut png = png::Encoder::new(output, WIDTH, HEIGHT);
+        png.set_color(png::ColorType::Grayscale);
+        png.write_header()
+            .unwrap()
+            .write_image_data(&flash.capture.unwrap())
+            .unwrap();
+    }
 }

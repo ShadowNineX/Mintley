@@ -7,31 +7,26 @@ const TIMEOUT_MS: i32 = 20;
 
 // The board initializes devices in sequence. Keep the port for the lifetime
 // of the OS, even when the last Rust device is dropped or reopened.
-fn bus() -> Result<sys::i2c_master_bus_handle_t, EspError> {
+pub(crate) fn init() -> Result<(), EspError> {
     let mut handle = ptr::null_mut();
-    let status = unsafe { sys::i2c_master_get_bus_handle(0, &mut handle) };
-    if status == sys::ESP_ERR_INVALID_STATE as i32 {
-        let mut config = sys::i2c_master_bus_config_t {
-            i2c_port: 0,
-            sda_io_num: sys::gpio_num_t_GPIO_NUM_39,
-            scl_io_num: sys::gpio_num_t_GPIO_NUM_40,
-            glitch_ignore_cnt: 7,
-            ..Default::default()
-        };
-        config.__bindgen_anon_1.clk_source = sys::soc_periph_i2c_clk_src_t_I2C_CLK_SRC_DEFAULT;
-        config.flags.set_enable_internal_pullup(1);
-        EspError::convert(unsafe { sys::i2c_new_master_bus(&config, &mut handle) })?;
-    } else {
-        EspError::convert(status)?;
-    }
-    Ok(handle)
+    let mut config = sys::i2c_master_bus_config_t {
+        i2c_port: 0,
+        sda_io_num: sys::gpio_num_t_GPIO_NUM_39,
+        scl_io_num: sys::gpio_num_t_GPIO_NUM_40,
+        glitch_ignore_cnt: 7,
+        ..Default::default()
+    };
+    config.__bindgen_anon_1.clk_source = sys::soc_periph_i2c_clk_src_t_I2C_CLK_SRC_DEFAULT;
+    config.flags.set_enable_internal_pullup(1);
+    EspError::convert(unsafe { sys::i2c_new_master_bus(&config, &mut handle) })
 }
 
 pub(crate) struct Device(sys::i2c_master_dev_handle_t);
 
 impl Device {
     pub fn open(address: u16) -> Result<Self, EspError> {
-        let port = bus()?;
+        let mut port = ptr::null_mut();
+        EspError::convert(unsafe { sys::i2c_master_get_bus_handle(0, &mut port) })?;
         let config = sys::i2c_device_config_t {
             device_address: address,
             scl_speed_hz: 100_000,

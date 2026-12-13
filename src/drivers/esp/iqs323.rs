@@ -31,6 +31,11 @@ pub struct Sensor {
     needs_init: bool,
 }
 
+// The IDF I2C device handle is owned, has no task-local callbacks and uses
+// synchronous transactions. The sampler mutex excludes polling during wake
+// configuration and sleep. No concurrent access to this handle is permitted.
+unsafe impl Send for Sensor {}
+
 fn ready() -> bool {
     unsafe { sys::gpio_get_level(RDY) == 0 }
 }

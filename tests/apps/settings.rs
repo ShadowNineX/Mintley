@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn power_switches_are_independent_and_wait_for_device_confirmation() {
+    let mut settings = Settings::default();
+    for (radio, tag, command) in [(Radio::Wifi, "WIFI", "wp"), (Radio::Ble, "BLE", "bp")] {
+        settings.open();
+        if radio == Radio::Ble {
+            settings.move_focus(1);
+        }
+        settings.select();
+        assert_eq!(settings.focus, SCAN);
+        settings.move_focus(-1);
+        assert_eq!(
+            settings.select().unwrap().encode(),
+            format!("!{command}:0\n")
+        );
+        assert!(settings.view().controls[1].checked);
+        let report = |s: &str| Report::from_line(&format!("MINTLEY RADIO {tag} {s}")).unwrap();
+        settings.update(report("POWER on Busy"));
+        assert_eq!(settings.view().status, "Busy");
+        settings.update(report("POWER off"));
+        assert!(!settings.update(report("STATE connected")));
+        assert_eq!(settings.actions(), vec![BACK, POWER]);
+        assert!(!settings.view().controls[1].checked);
+        assert_eq!(
+            settings.select().unwrap().encode(),
+            format!("!{command}:1\n")
+        );
+        settings.update(report("POWER on"));
+        assert_eq!(settings.focus, SCAN);
+        assert!(settings.view().controls[1].checked);
+        settings.back();
+    }
+    settings.update(Report::Power(Radio::Ble, false, String::new()));
+    assert_eq!(
+        settings.radio_summaries(),
+        ("Disconnected".into(), "Off".into())
+    );
+}
+
+#[test]
 fn secured_network_is_selected_and_connected_using_the_keyboard() {
     let mut settings = Settings::default();
     settings.open();

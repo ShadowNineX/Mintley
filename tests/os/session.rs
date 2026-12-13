@@ -10,6 +10,165 @@ use crate::ui::Screen;
 
 const NOW: Duration = Duration::ZERO;
 
+#[test]
+fn three_rapid_releases_advance_three_cards_and_settle_once() {
+    use crate::drivers::iqs323::TouchStream;
+    use crate::os::navigation::{NavigationBurst, Response};
+    let mut session = Session::default();
+    session.next_frame(NOW).unwrap();
+    let mut input = TouchStream::default();
+    let mut burst = NavigationBurst::default();
+    let mut queued = Vec::new();
+    // Capture while the previous panel update blocks the UI.
+    for ms in [0, 90, 180] {
+        assert_eq!(input.sample(ms, Some([0, 32, 0, 0, 0, 7])), [None; 2]);
+        assert_eq!(input.sample(ms + 40, Some([0; 6])), [None; 2]);
+        let step = input.take_step(false).unwrap();
+        assert_eq!(step, Gesture::Tap(Zone::Right));
+        queued.push((ms + 40, step));
+    }
+    for (ms, step) in queued {
+        assert_eq!(session.gesture(step), Effect::None);
+        burst.record(ms, session.navigating());
+    }
+    assert_eq!(session.launcher.home_focus(), 3);
+    assert_eq!(burst.response(239, false, false), Response::Wait);
+    assert_eq!(burst.response(240, false, false), Response::Preview);
+    assert_eq!(burst.response(290, true, false), Response::Wait);
+    assert_eq!(burst.response(310, false, false), Response::Preview);
+    assert!(
+        !session
+            .next_frame(Duration::from_millis(310))
+            .unwrap()
+            .scene_changed
+    );
+    assert_eq!(input.sample(530, None), [None; 2]);
+    assert_eq!(burst.response(2789, false, false), Response::Preview);
+    assert_eq!(burst.response(2790, false, false), Response::Settle);
+    assert_eq!(burst.response(2791, false, false), Response::Normal);
+}
+
+#[test]
+fn keyboard_waits_for_quiet_even_while_a_center_tap_is_pending() {
+    use crate::os::navigation::{NavigationBurst, Response};
+    let mut burst = NavigationBurst::default();
+    burst.record(0, true);
+    assert_eq!(burst.response(70, false, true), Response::Preview);
+    assert_eq!(burst.response(2500, false, true), Response::Preview);
+    assert_eq!(burst.response(4999, true, true), Response::Preview);
+    assert_eq!(burst.response(5100, false, true), Response::Preview);
+    burst.record(5400, true);
+    assert_eq!(burst.response(10399, false, true), Response::Preview);
+    assert_eq!(burst.response(10400, false, true), Response::Settle);
+    assert_eq!(burst.response(10401, false, true), Response::Normal);
+    burst.record(11000, true);
+    burst.record(11200, false);
+    assert_eq!(burst.response(11200, false, false), Response::Normal);
+}
+
+#[test]
+fn only_keyboard_swipes_and_flicks_send_row_commands_on_the_strip() {
+    use crate::apps::settings::{Command, Report as RadioReport};
+    use Gesture::*;
+    let mut session = Session::default();
+    assert_eq!(session.input(Input::Connectivity), Effect::None);
+    assert_eq!(session.input(Input::Select), Effect::None);
+    assert!(matches!(
+        session.input(Input::Select),
+        Effect::Radio(Command::Scan(_))
+    ));
+    for line in [
+        "MINTLEY RADIO WIFI RESET",
+        "MINTLEY RADIO WIFI ITEM 4d696e746c65792d53696d -30 1",
+        "MINTLEY RADIO WIFI STATE ready",
+    ] {
+        session.radio(RadioReport::from_line(line).unwrap());
+    }
+    assert!(matches!(
+        session.input(Input::Select),
+        Effect::Radio(Command::OpenKeyboard(_))
+    ));
+    assert!(session.typing());
+    for (left, right) in [
+        (FlickLeft, FlickRight),
+        (SwipeLeft, SwipeRight),
+        (SwipeLeftTwoZones, SwipeRightTwoZones),
+        (SwipeLeftThreeZones, SwipeRightThreeZones),
+    ] {
+        assert_eq!(session.gesture(left), Effect::Radio(Command::MoveRow(-1)));
+        assert_eq!(session.gesture(right), Effect::Radio(Command::MoveRow(1)));
+    }
+    for (zone, delta) in [(Zone::Left, -1), (Zone::Right, 1)] {
+        for action in [Tap(zone), DoubleTap(zone)] {
+            assert_eq!(
+                session.gesture(action),
+                Effect::Radio(Command::MoveKey(delta))
+            );
+        }
+    }
+    for action in [
+        Tap(Zone::Center),
+        DoubleTap(Zone::Center),
+        Hold(Zone::Right),
+    ] {
+        assert_eq!(session.gesture(action), Effect::None);
+    }
+    assert_eq!(session.input(Input::Touch(Zone::Center)), Effect::None);
+    assert_eq!(
+        session.gesture(Hold(Zone::Center)),
+        Effect::Radio(Command::SelectKey)
+    );
+    assert_eq!(
+        session.gesture(Hold(Zone::Left)),
+        Effect::Radio(Command::DeleteKey)
+    );
+    assert!(session.typing());
+    for combo in crate::os::touch::Chord::ALL {
+        assert_eq!(
+            session.gesture(Chord(combo, ChordGesture::Tap)),
+            Effect::None
+        );
+    }
+}
+
+#[test]
+fn flash_mode_needs_board_support_and_a_visible_confirmation() {
+    let mut session = Session::default();
+    assert_eq!(session.input(Input::Connectivity), Effect::None);
+    assert!(
+        !session
+            .settings
+            .view()
+            .controls
+            .iter()
+            .any(|c| c.label == "System")
+    );
+    session.enable_flash_mode();
+    for _ in 0..3 {
+        assert_eq!(session.gesture(Gesture::Tap(Zone::Right)), Effect::None);
+    }
+    assert_eq!(session.gesture(Gesture::Tap(Zone::Center)), Effect::None);
+    assert_eq!(session.input(Input::Select), Effect::None);
+    assert!(matches!(session.next_frame(NOW).unwrap().screen,
+        Screen::App(view) if view.title == "Enter flash mode?"));
+    assert_eq!(session.gesture(Gesture::Tap(Zone::Left)), Effect::None);
+    assert!(matches!(
+        session.next_frame(NOW).unwrap().screen,
+        Screen::Settings(_)
+    ));
+    assert_eq!(session.input(Input::Select), Effect::None);
+    session.next_frame(NOW).unwrap();
+    assert_eq!(
+        session.gesture(Gesture::Tap(Zone::Center)),
+        Effect::EnterFlashMode
+    );
+    session.flash_mode_feedback(true);
+    assert!(matches!(
+        session.next_frame(NOW).unwrap().screen,
+        Screen::Flash
+    ));
+}
+
 fn id(name: &str) -> UserAppId {
     UserAppId::parse(name).unwrap()
 }
@@ -84,6 +243,8 @@ fn removal_is_explicit_cancelable_and_bound_to_the_selected_id() {
     assert_eq!(session.scene, Scene::Apps);
     assert_eq!(session.gesture(Gesture::Hold(Zone::Right)), Effect::None);
     catalog(&mut session, &["alpha", "clock"]);
+    assert_eq!(session.input(Input::Select), Effect::None);
+    session.next_frame(NOW).unwrap();
     assert_eq!(session.input(Input::Select), Effect::Remove(id("clock")));
     assert_eq!(session.input(Input::Select), Effect::None);
 }

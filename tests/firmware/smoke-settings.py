@@ -112,6 +112,11 @@ class Console:
 async def check_password(console, ssid, passphrase, swedish):
     await console.send(f"!wk:{ssid}")
     await console.keyboard("lower", 0, "us", focus=12)
+    # Row gestures move vertically, side taps wrap only within the row.
+    for move, focus in [("kr:-1", 0), ("kr:-1", 48), ("kl:-1", 54), ("kl:1", 48),
+                        ("kr:1", 0), ("kr:1", 12)]:
+        await console.send(f"!{move}")
+        await console.keyboard("lower", 0, "us", focus=focus)
     await console.send("!ka:53")
     await console.keyboard("lower", 0, "us", focus=53, invalid=True)
 
@@ -188,6 +193,30 @@ async def check_settings(console, connected, disconnected, profile):
     await console.state("BLE", "idle")
     await asyncio.wait_for(disconnected.wait(), 5)
 
+    # Exercise actual controller teardown and reinitialization. An off radio
+    # must refuse scan requests without affecting the other radio.
+    await console.send("!bp:0")
+    await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
+    await console.send("!bs")
+    await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
+    await console.send("!ws")
+    await console.state("WIFI", "ready")
+    await console.send("!wp:0")
+    await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "off"])
+    await console.send("!ws")
+    await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "off"])
+    await console.send("!bp:1")
+    await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "on"])
+    await console.send("!bs")
+    await console.state("BLE", "ready")
+    await console.send("!bp:0")
+    await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
+    await console.send("!wp:1")
+    await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "on"])
+    await console.send("!ws")
+    await console.state("WIFI", "ready")
+    print("Both radio switches blocked scans while off and scanned again after restart.")
+
 
 @asynccontextmanager
 async def emulator(state, *args):
@@ -232,6 +261,8 @@ async def run_smoke(port, connected, disconnected, profile):
             await check_settings(console, connected, disconnected, profile)
         if profile == "--swedish-wifi":
             async with emulator(state, profile) as console:
+                await console.wait(["MINTLEY", "RADIO", "WIFI", "POWER", "on"])
+                await console.wait(["MINTLEY", "RADIO", "BLE", "POWER", "off"])
                 await console.wait(["MINTLEY", "READY"])
                 await console.send(f"!wk:{SSID.hex()}")
                 await console.keyboard("lower", 0, "sv", focus=12)

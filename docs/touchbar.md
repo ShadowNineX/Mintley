@@ -2,6 +2,10 @@
 
 The three zones are **Left**, **Center**, and **Right** as seen in landscape. The simulator shows the recognized gesture in the window title. Drag along the dark bar to try swipes and flicks. The table describes the current recognizer and emulator behavior. Multi-touch reporting still needs verification on the physical TRMNL X.
 
+## Wi-Fi keyboard
+
+Slide one finger **along the black strip immediately below the screen**. Start below Select, slide toward Next and release for the row below. Slide toward Previous for the row above. A short flick also changes one row if it travels far enough. The first and last rows wrap. Tapping either side stays in that row. For example, going right from US or Svenska wraps to Shift. Hold center for 600 ms to select one key. A center tap does nothing. Hold left to erase one character without moving focus. To go back, select Cancel and hold center. The display itself ignores touch.
+
 ## Swipes and flicks
 
 Keep one finger down from start to finish. Motion starts counting after the finger moves one eighth of the bar width, or 234 pixels on the simulator’s 1872-pixel bar. Mintley reports the gesture on release, using the farthest zone reached in the initial direction.
@@ -30,21 +34,21 @@ L, C, and R stand for Left, Center, and Right. Fast swipes across boundaries ret
 
 ## Taps and holds
 
-Tap and release. A second touch must begin in the same zone within 300 ms of the first release to make a double-tap. Every ordered pair across different zones (L → C, C → L, L → R, R → L, C → R, R → C) gives two separate taps. Tapping all three zones in any order gives three separate taps. Hold a stationary contact for at least 600 ms to register a hold.
+Tap and release. On Home, in Apps and in Settings, each side release moves one step immediately, including rapid repeats. The Wi-Fi keyboard ignores center taps and double taps. For actions that distinguish double taps, a second touch must begin in the same zone within 300 ms of the first release to make a double-tap. Every ordered pair across different zones (L → C, C → L, L → R, R → L, C → R, R → C) gives two separate taps. Tapping all three zones in any order gives three separate taps. Hold a stationary contact for at least 600 ms to register a hold.
 
 | Gesture | Left | Center | Right |
 | --- | --- | --- | --- |
-| Home tap or double-tap | Previous card | Open selected card | Next card |
+| Home tap | Previous card | Open selected card | Next card |
 | Home hold | Previous card | No action | Next card |
-| Apps tap or double-tap | Previous card | Open selected card | Next card |
+| Apps tap | Previous card | Open selected card | Next card |
 | Apps hold | Previous card | Return to Home | Ask to remove the selected user app |
 | Removal prompt tap | Cancel | Confirm removal | No action |
 | Guest app tap | Return to Apps | No action | No action |
 | TRMNL player tap | Return to launcher | Next slide | Playlist settings |
-| Settings tap or double-tap | Previous item | Select item | Next item |
+| Settings tap | Previous item | Select item | Next item |
 | Settings hold | Previous row or page | Back one level | Next row or page |
-| Password keyboard tap or double-tap | Previous key | Select key | Next key |
-| Password keyboard hold | Previous key row | Close keyboard | Next key row |
+| Password keyboard tap | Previous key | No action | Next key |
+| Password keyboard hold | Delete one character | Select key | No action |
 | Focus Timer tap | Start or resume | Pause | Reset |
 | Focus Timer double-tap | Start or resume | Toggle start and pause | Return to the originating launcher |
 | Focus Timer hold | Start or resume | Sleep or wake | Reset |
@@ -57,11 +61,11 @@ Press the zones together, then release them before repeating for a double-tap. E
 
 | Zones pressed together | Simulator key | Default tap action | Default hold action |
 | --- | --- | --- | --- |
-| Left + Center | `F1` | Up in Home, Apps, Settings, or the password keyboard | Unassigned |
-| Center + Right | `F2` | Down in Home, Apps, Settings, or the password keyboard | Unassigned |
+| Left + Center | `F1` | Up in Home, Apps or Settings outside the keyboard | Unassigned |
+| Center + Right | `F2` | Down in Home, Apps or Settings outside the keyboard | Unassigned |
 | Left + Right | `F3` or `B` | Unassigned | Reset Focus Timer |
 | Left + Center + Right | `F4` | Unassigned | Unassigned |
 
-Hold center to leave a guest app, cancel removal or go back one level in Settings. Closing playlist settings returns to the player when opened there. In the Apps grid, Up and Down move by row. An incomplete row selects the closest available card. In the password keyboard, Up and Down move a key row. In Settings they move through the individual controls and results. Swiping across two or three zones still uses one moving contact.
+Hold center to leave a guest app, cancel removal or go back one level in Settings. Closing playlist settings returns to the player when opened there. In the Apps grid, Up and Down move by row. An incomplete row selects the closest available card. On the password keyboard, chord presses are ignored so brushing an adjacent zone cannot change rows. Only swipes and flicks move between rows on the strip. Desktop Up and Down arrow keys also change rows. In Settings they move through the individual controls and results. Swiping across two or three zones still uses one moving contact.
 
 The Rust board-input code uses three channel flags and the continuous slider coordinate. A candidate simultaneous press must stay stable for at least 32 ms, with its initial channels arriving within 80 ms. The firmware can exercise this path with IQS323-format samples through UART. The physical board connection and the behavior of adjacent electrodes still need on-device verification. [Azoteq IQS323 user guide](https://www.azoteq.com/images/stories/pdf/iqs323ev02_quick_start_user_guide.pdf#page=16)

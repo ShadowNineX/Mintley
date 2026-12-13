@@ -135,6 +135,17 @@ impl GestureRecognizer {
         self.tap = None;
     }
 
+    /// Menus give each side tap its own step. Only consume a completed
+    /// release. Consume center taps immediately on the keyboard so they can
+    /// never linger and activate a menu after the keyboard has closed.
+    pub fn take_step(&mut self, typing: bool) -> Option<Gesture> {
+        match self.tap {
+            Some((Target::Zone(Zone::Center), _)) if typing => self.take_tap(),
+            Some((Target::Zone(Zone::Left | Zone::Right), _)) => self.take_tap(),
+            _ => None,
+        }
+    }
+
     /// Sample the touchbar using a monotonic clock. A later gesture may resolve a pending tap.
     /// Motion is reported on release so its zone span can grow during the contact.
     pub fn sample(&mut self, now_ms: u64, contact: Contact) -> [Option<Gesture>; 2] {

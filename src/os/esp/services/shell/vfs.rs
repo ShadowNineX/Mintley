@@ -32,7 +32,7 @@ impl Path {
         &self.bytes[..self.len]
     }
 
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         std::str::from_utf8(self.bytes()).expect("validated path")
     }
 

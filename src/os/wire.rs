@@ -11,6 +11,12 @@ pub const READY: &str = "MINTLEY READY";
 pub const CLOCK: &str = "MINTLEY CLOCK";
 pub const EXIT: &str = "MINTLEY EXIT";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Radio {
+    Wifi,
+    Ble,
+}
+
 const CHORD_CODES: &[u8; 12] = b"DEFGHIJKLMNO";
 
 fn decode_chord(byte: u8) -> Option<(Chord, ChordGesture)> {

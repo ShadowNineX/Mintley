@@ -1,6 +1,5 @@
-//! FastEPD's native 4-bit pixel order and grayscale refresh windows.
+//! FastEPD's native 4-bit pixel order and per-pixel refresh masks.
 use super::{HEIGHT, WIDTH};
-use core::ops::Range;
 
 pub const ROW_BYTES: usize = WIDTH as usize / 2;
 pub const FRAME_BYTES: usize = ROW_BYTES * HEIGHT as usize;
@@ -16,36 +15,66 @@ pub fn put(frame: &mut [u8], x: i32, y: i32, luma: u8) {
     *byte = (*byte & !(0xf << shift)) | ((luma & 0xf) << shift);
 }
 
-/// Grayscale uses a full waveform even when clipped. FastEPD's differential
-/// update requires a previous plane that aliases live pixels in 4-bit mode.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Waveform {
-    Slow,
-    Fast(Range<usize>),
+pub const MASK_BYTES: usize = FRAME_BYTES / 4;
+
+#[inline]
+pub fn thresholds(y: usize) -> [u8; 2] {
+    if y.is_multiple_of(2) {
+        [14, 8]
+    } else {
+        [10, 12]
+    }
 }
 
-/// Compare one checksum per row. Only advance the counter after a successful
-/// transfer. The stock X uses a longer cleaning cycle every eighth refresh.
-pub fn plan(last: &[u32], next: &[u32], cycle: u8, scene_changed: bool) -> Option<Waveform> {
-    if last.len() != next.len() {
-        return Some(Waveform::Slow);
+pub fn status_only(last: &[u8], next: &[u8]) -> bool {
+    let start = super::STATUS_HEIGHT as usize * ROW_BYTES;
+    last.len() == FRAME_BYTES && next.len() == FRAME_BYTES && last[start..] == next[start..]
+}
+
+/// Two full-width 1-bit planes for the native FastEPD menu update. A small
+/// screen-anchored threshold pattern keeps light focus fills visible. Equal
+/// groups can stay zero in both planes, even over a grayscale photograph.
+pub fn preview(last: &[u8], next: &[u8], scratch: &mut [u8]) -> bool {
+    assert_eq!(last.len(), next.len());
+    assert_eq!(last.len(), scratch.len() * 2);
+    let (before, after) = scratch.split_at_mut(scratch.len() / 2);
+    let mut changed = false;
+    for (row, (old, new)) in last
+        .chunks(ROW_BYTES)
+        .zip(next.chunks(ROW_BYTES))
+        .enumerate()
+    {
+        let start = row * (ROW_BYTES / 4);
+        let end = start + old.len() / 4;
+        if old == new {
+            before[start..end].fill(0);
+            after[start..end].fill(0);
+            continue;
+        }
+        let thresholds = thresholds(row);
+        let pack = |group: &[u8; 4]| {
+            let mut value = 0u8;
+            for byte in group {
+                value = (value << 2)
+                    | (u8::from(byte >> 4 > thresholds[0]) << 1)
+                    | u8::from(byte & 15 > thresholds[1]);
+            }
+            value
+        };
+        for (i, (a, b)) in old
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(new.as_chunks::<4>().0)
+            .enumerate()
+        {
+            let (a, b) = if a == b { (0, 0) } else { (pack(a), pack(b)) };
+            before[start + i] = a;
+            after[start + i] = b;
+            changed |= a != b;
+        }
     }
-    let mut rows = last.iter().zip(next);
-    let start = rows.position(|(a, b)| a != b)?;
-    if cycle.is_multiple_of(8) {
-        return Some(Waveform::Slow);
-    }
-    let height = next.len();
-    if scene_changed {
-        return Some(Waveform::Fast(0..height));
-    }
-    // bbepFixRect rejects a single row. Expand it without going off-panel.
-    let end = rows
-        .rposition(|(a, b)| a != b)
-        .map_or(start + 1, |i| start + i + 2);
-    Some(Waveform::Fast(
-        start.min(height.saturating_sub(2))..end.max(start + 2).min(height),
-    ))
+    changed
 }
 
 #[cfg(test)]

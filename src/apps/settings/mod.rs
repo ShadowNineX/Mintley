@@ -11,8 +11,8 @@ use network::Network;
 pub use network::Phase;
 use password::Password;
 use view::control;
-pub use wire::{Command, Report};
-use wire::{Item, Radio};
+use wire::Item;
+pub use wire::{Command, Radio, Report};
 
 const PAGE_SIZE: usize = 6;
 const BACK: i32 = 0;
@@ -22,6 +22,8 @@ const SCAN: i32 = 3;
 const DISCONNECT: i32 = 4;
 const PREVIOUS: i32 = 5;
 const NEXT: i32 = 6;
+const SYSTEM: i32 = 7;
+const POWER: i32 = 8;
 const FIRST_RESULT: i32 = 10;
 const APP_SETTINGS: i32 = 200;
 
@@ -31,6 +33,7 @@ pub struct Settings {
     radio: Radio,
     in_menu: bool,
     available: bool,
+    pub(crate) flash_mode: bool,
     focus: i32,
     page: usize,
     password: Option<Password>,
@@ -44,6 +47,7 @@ impl Default for Settings {
             radio: Radio::Wifi,
             in_menu: true,
             available: true,
+            flash_mode: false,
             focus: WIFI,
             page: 0,
             password: None,
@@ -55,6 +59,7 @@ impl Default for Settings {
 pub enum Navigation {
     None,
     Back,
+    ConfirmFlash,
     Open(AppId),
     Command(Command),
 }
@@ -67,6 +72,9 @@ impl Settings {
                 || (input.activates() && self.focus == BACK)
             {
                 return Navigation::Back;
+            }
+            if self.flash_mode && self.focus == SYSTEM && input.activates() {
+                return Navigation::ConfirmFlash;
             }
             if input.activates()
                 && let Some(app) = self.selected_app_settings()
@@ -146,6 +154,9 @@ impl Settings {
             if !self.available {
                 return "Unavailable".into();
             }
+            if network.off {
+                return "Off".into();
+            }
             if network.phase == Phase::Connected
                 && let Some(name) = &network.selected_name
             {
@@ -158,6 +169,31 @@ impl Settings {
 
     pub fn update(&mut self, report: Report) -> bool {
         let radio = match report {
+            Report::Power(radio, enabled, notice) => {
+                let network = self.network_mut(radio);
+                let changed = network.off == enabled;
+                if changed {
+                    *network = Network {
+                        off: !enabled,
+                        ..Network::default()
+                    };
+                }
+                network.power_notice = notice;
+                if radio == Radio::Wifi && !enabled {
+                    self.password = None;
+                }
+                if changed && !self.in_menu && self.radio == radio {
+                    self.page = 0;
+                    self.focus = if enabled { SCAN } else { POWER };
+                }
+                return self.in_menu || self.radio == radio;
+            }
+            // A late driver callback cannot re-enable a disabled radio.
+            Report::Reset(radio) | Report::Entry(radio, _) | Report::Status(radio, _, _)
+                if self.network(radio).off =>
+            {
+                return false;
+            }
             Report::Keyboard(state) => {
                 if let Some(password) = &mut self.password {
                     if password.state.is_some_and(|old| {
@@ -203,6 +239,7 @@ impl Settings {
             Report::Status(radio, state, detail) => {
                 let network = self.network_mut(radio);
                 let was_scanning = network.phase == Phase::Scanning;
+                network.power_notice.clear();
                 network.phase = state;
                 network.detail = detail;
                 if matches!(network.phase, Phase::Idle | Phase::Error) {
@@ -290,6 +327,7 @@ impl Settings {
         self.focus = action;
         let command = match action {
             BACK => self.back(),
+            SYSTEM => None,
             WIFI | BLE => {
                 self.radio = if action == WIFI {
                     Radio::Wifi
@@ -298,13 +336,16 @@ impl Settings {
                 };
                 self.in_menu = false;
                 self.page = 0;
-                self.focus = if self.network(self.radio).scan_allowed() {
+                self.focus = if self.network(self.radio).off {
+                    POWER
+                } else if self.network(self.radio).scan_allowed() {
                     SCAN
                 } else {
                     DISCONNECT
                 };
                 None
             }
+            POWER => Some(Command::Power(self.radio, self.network(self.radio).off)),
             SCAN => {
                 let network = self.network_mut(self.radio);
                 network.phase = Phase::Scanning;
@@ -364,7 +405,7 @@ impl Settings {
             return vec![BACK];
         }
         let network = self.network(self.radio);
-        let mut actions = vec![BACK];
+        let mut actions = vec![BACK, POWER];
         if network.scan_allowed() {
             actions.push(SCAN);
         }
@@ -396,6 +437,8 @@ impl Settings {
         if !self.actions().contains(&self.focus) {
             self.focus = if self.in_menu {
                 WIFI
+            } else if self.network(self.radio).off {
+                POWER
             } else if self.network(self.radio).scan_allowed() {
                 SCAN
             } else if self.network(self.radio).disconnect_allowed() {

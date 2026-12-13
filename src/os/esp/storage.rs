@@ -2,6 +2,7 @@ use std::{ffi::CStr, io};
 
 use crate::drivers::{EspError, nvs::Nvs};
 use mintley::os::{
+    filesystem,
     keyboard::Locale,
     runtime::TimerStorage,
     timer::{SNAPSHOT_LEN, Timer},
@@ -49,12 +50,12 @@ impl TimerStorage for FlashStorage {
 pub struct KeyboardSettings;
 
 impl KeyboardSettings {
-    const FILE: &str = "/data/root/etc/keyboard";
+    const FILE: &str = "/etc/keyboard";
 
     pub fn load() -> io::Result<Locale> {
         use std::io::Read;
         let mut bytes = [0; 8];
-        let count = std::fs::File::open(Self::FILE)?.read(&mut bytes)?;
+        let count = std::fs::File::open(filesystem::path(Self::FILE)?)?.read(&mut bytes)?;
         match bytes[..count].trim_ascii() {
             b"us" => Ok(Locale::Us),
             b"sv" => Ok(Locale::Swedish),
@@ -64,7 +65,7 @@ impl KeyboardSettings {
 
     pub fn save(locale: Locale) -> io::Result<()> {
         std::fs::write(
-            Self::FILE,
+            filesystem::path(Self::FILE)?,
             match locale {
                 Locale::Us => b"us\n",
                 Locale::Swedish => b"sv\n",

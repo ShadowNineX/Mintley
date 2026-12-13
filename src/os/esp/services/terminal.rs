@@ -1,18 +1,26 @@
 use std::{
     ffi::CStr,
     io::{self, Read, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use super::Session;
 use super::{
-    apps,
-    transport::{COMMAND_LIMIT, Channel, IDLE_TIMEOUT, stopping},
+    reboot,
+    shell::{CLEAR_SCREEN, Session},
 };
+
+pub(super) const COMMAND_LIMIT: usize = 256;
+pub(super) const OUTPUT_LIMIT: usize = 16 * 1024;
+pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub(super) trait Transport: Read + Write {
+    fn stopping(&self) -> bool;
+    fn reset_budget(&mut self);
+}
 
 const PROMPT: &[u8] = b"mintley> ";
 
-pub(super) fn run(channel: &mut Channel<'_>) -> io::Result<i32> {
+pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
     let mut shell = Session::open().ok_or_else(|| io::Error::other("Could not start shell"))?;
     let mut command = [0; COMMAND_LIMIT];
     let mut size = 0;
@@ -23,7 +31,8 @@ pub(super) fn run(channel: &mut Channel<'_>) -> io::Result<i32> {
     channel.write_all(PROMPT)?;
 
     let mut input = [0; 128];
-    while !stopping() && Instant::now() < deadline {
+    while !channel.stopping() && reboot::pending().is_none() && Instant::now() < deadline {
+        channel.flush()?;
         let count = match channel.read(&mut input) {
             Ok(0) => break,
             Ok(count) => count,
@@ -58,8 +67,11 @@ pub(super) fn run(channel: &mut Channel<'_>) -> io::Result<i32> {
                                 channel,
                                 after_cr: false,
                             },
-                            apps,
                         );
+                        if reboot::pending().is_some() {
+                            channel.flush()?;
+                            return Ok(0);
+                        }
                     }
                 }
                 size = 0;
@@ -71,6 +83,13 @@ pub(super) fn run(channel: &mut Channel<'_>) -> io::Result<i32> {
                 return Ok(0);
             } else if !escape.consume(byte) && !overflow {
                 match byte {
+                    12 => {
+                        // Ctrl+L redraws the current line without submitting it.
+                        channel.reset_budget();
+                        channel.write_all(CLEAR_SCREEN)?;
+                        channel.write_all(PROMPT)?;
+                        channel.write_all(&command[..size])?;
+                    }
                     8 | 127 if size > 0 => {
                         size -= 1;
                         channel.write_all(b"\x08 \x08")?;
@@ -109,12 +128,12 @@ impl Escape {
     }
 }
 
-struct TerminalWriter<'a, 'connection> {
-    channel: &'a mut Channel<'connection>,
+struct TerminalWriter<'a> {
+    channel: &'a mut dyn Write,
     after_cr: bool,
 }
 
-impl Write for TerminalWriter<'_, '_> {
+impl Write for TerminalWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut start = 0;
         for (index, &byte) in bytes.iter().enumerate() {

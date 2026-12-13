@@ -299,7 +299,10 @@ pub fn mount_data() -> Result<(), Box<dyn Error>> {
     }
     // A failed provision can be retried without remounting the flash.
     if !volume.ready {
-        filesystem::provision(Path::new(filesystem::ROOT))?;
+        filesystem::provision(
+            Path::new(filesystem::ROOT),
+            crate::os::services::shell::names(),
+        )?;
         volume.ready = true;
     }
     Ok(())

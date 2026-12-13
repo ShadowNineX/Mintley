@@ -4,6 +4,8 @@ export struct Control {
     label: string,
     detail: string,
     enabled: bool,
+    toggle: bool,
+    checked: bool,
     action: int,
 }
 
@@ -19,7 +21,8 @@ export component ControlButton inherits Rectangle {
     border-radius: root.list-row ? 0px : 6px;
     border-width: root.list-row ? 0px : root.highlighted || root.control.detail == "Current" ? 4px : 2px;
     border-color: root.control.detail == "Current" ? Ink.strong : Ink.rule;
-    background: root.highlighted && root.control.enabled ? #dddddd : white;
+    background: root.highlighted && root.control.enabled
+        ? (root.list-row ? #dddddd : Ink.strong) : white;
     accessible-role: button;
     accessible-label: root.control.label;
     accessible-description: root.control.detail;
@@ -34,7 +37,8 @@ export component ControlButton inherits Rectangle {
         text: root.control.label;
         font-size: root.category ? 48px : root.list-row ? 43px : 37px;
         font-weight: 700;
-        color: root.control.enabled ? Ink.strong : Ink.disabled;
+        color: !root.control.enabled ? Ink.disabled :
+            root.highlighted && !root.list-row ? white : Ink.strong;
         horizontal-alignment: root.list-row ? left : center;
         vertical-alignment: center;
         overflow: elide;
@@ -42,7 +46,7 @@ export component ControlButton inherits Rectangle {
     if root.list-row && root.control.detail != "" : Text {
         x: root.category ? 32px : parent.width * 0.62;
         y: root.category ? 80px : 0px;
-        width: parent.width - self.x - 32px;
+        width: parent.width - self.x - (root.control.toggle ? 146px : 32px);
         height: root.category ? 50px : parent.height;
         text: root.control.detail;
         font-size: 34px;
@@ -50,6 +54,31 @@ export component ControlButton inherits Rectangle {
         horizontal-alignment: root.category ? left : right;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.list-row && root.highlighted && root.control.enabled : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 10px;
+        height: parent.height - 2px;
+        background: Ink.strong;
+    }
+    if root.control.toggle : Rectangle {
+        x: parent.width - self.width - 32px;
+        y: (parent.height - self.height) / 2;
+        width: 92px;
+        height: 46px;
+        border-radius: 23px;
+        border-width: 3px;
+        border-color: Ink.strong;
+        background: root.control.checked ? Ink.strong : white;
+        Rectangle {
+            x: root.control.checked ? 53px : 7px;
+            y: 7px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: root.control.checked ? white : Ink.strong;
+        }
     }
     if root.list-row : Rectangle {
         y: parent.height - self.height;
@@ -112,13 +141,13 @@ export component WirelessScreen inherits Rectangle {
         spacing: 0px;
 
         for control in root.controls : ControlButton {
-            height: root.menu-visible ? 156px : 76px;
+            height: root.menu-visible ? 156px : root.controls.length > 4 ? 60px : 76px;
             control: control;
             list-row: true;
             category: root.menu-visible;
             highlighted: control.action == root.focused-action;
         }
-        if !root.menu-visible : Rectangle {
+        if !root.menu-visible && root.label != "" : Rectangle {
             height: 112px;
             Text {
                 y: 39px;
@@ -214,7 +243,7 @@ export component WirelessScreen inherits Rectangle {
         y: 1193px;
         width: parent.width - 264px;
         text: root.keyboard-visible
-            ? "US / Svenska switches layouts. Swipe to change rows. Hold center to go back."
+            ? "Swipe the black strip left for the row above, right for the row below. Hold left to delete."
             : root.page-label != "" ? "Swipe to change pages. Hold center to go back."
             : "Hold center to go back.";
         horizontal-alignment: center;
@@ -234,7 +263,7 @@ export component WirelessScreen inherits Rectangle {
         label-size: 39px;
         zones: [
             { label: "Previous", enabled: true },
-            { label: "Select", enabled: true },
+            { label: root.keyboard-visible ? "Hold to select" : "Select", enabled: true },
             { label: "Next", enabled: true }
         ];
     }

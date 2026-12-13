@@ -4,11 +4,7 @@ use crate::os::keyboard::State;
 
 use super::Phase;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Radio {
-    Wifi,
-    Ble,
-}
+pub use crate::os::wire::Radio;
 
 impl Radio {
     pub(super) fn title(self) -> &'static str {
@@ -29,6 +25,7 @@ pub struct Item {
 }
 
 pub enum Report {
+    Power(Radio, bool, String),
     Reset(Radio),
     Entry(Radio, Item),
     Status(Radio, Phase, String),
@@ -55,6 +52,20 @@ impl Report {
             _ => return None,
         };
         match words.next()? {
+            "POWER" => {
+                let text = words.next()?;
+                let (state, detail) = text.split_once(' ').unwrap_or((text, ""));
+                let enabled = match state {
+                    "on" => true,
+                    "off" => false,
+                    _ => return None,
+                };
+                Some(Self::Power(
+                    radio,
+                    enabled,
+                    detail.chars().filter(|c| !c.is_control()).collect(),
+                ))
+            }
             "RESET" => Some(Self::Reset(radio)),
             "ITEM" => {
                 let mut fields = words.next()?.split_ascii_whitespace();
@@ -136,6 +147,7 @@ fn decode_label(hex: &str) -> Option<String> {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
+    Power(Radio, bool),
     Scan(Radio),
     Connect(Radio, String),
     Disconnect(Radio),
@@ -152,6 +164,8 @@ pub enum Command {
 impl Command {
     pub fn encode(self) -> String {
         match self {
+            Self::Power(Radio::Wifi, enabled) => format!("!wp:{}\n", u8::from(enabled)),
+            Self::Power(Radio::Ble, enabled) => format!("!bp:{}\n", u8::from(enabled)),
             Self::Scan(Radio::Wifi) => "!ws\n".into(),
             Self::Scan(Radio::Ble) => "!bs\n".into(),
             Self::Disconnect(Radio::Wifi) => "!wd\n".into(),

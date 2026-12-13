@@ -335,6 +335,7 @@ impl Trmnl {
                 detail: row.detail.into(),
                 enabled: row.action.is_some(),
                 action: index as i32 + 1,
+                ..Control::default()
             })
             .collect();
         SettingsView {

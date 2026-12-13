@@ -1,10 +1,11 @@
 //! Standalone TRMNL X runtime. This task alone owns Slint, input and the panel.
 mod setup;
 mod suspend;
+mod touch;
 
 use super::{
     app_runtime::{AppHost, BundledApp, store},
-    services::{radio::Radio, ssh},
+    services::{radio::Radio, reboot, shell, ssh},
     storage::FlashStorage,
 };
 use crate::{
@@ -13,11 +14,11 @@ use crate::{
 };
 use mintley::{
     apps::settings,
-    drivers::iqs323::TouchStream,
     os::{
         app_ui,
         apps::{self, AppId, Command, Report},
         background::ServiceMonitor,
+        navigation::{NavigationBurst, Response},
         power::Idle,
         runtime::{Device, Event},
         session::{Effect, Session},
@@ -38,6 +39,7 @@ struct Board {
     radio: Radio,
     player: trmnl::App,
     monitor: ServiceMonitor,
+    flash_requested: bool,
 }
 
 impl Board {
@@ -71,7 +73,7 @@ impl Board {
         if let Some(frame) = trmnl::take_frame() {
             self.session.trmnl_frame(frame);
         }
-        if ssh::take_apps_changed() {
+        if shell::take_apps_changed() {
             self.catalog();
         }
     }
@@ -87,6 +89,7 @@ impl Board {
     fn dispatch(&mut self, effect: Effect, now: u64) -> io::Result<()> {
         match effect {
             Effect::None | Effect::Exit => {}
+            Effect::EnterFlashMode => self.flash_requested = true,
             Effect::Device(event) => self.event(now, event)?,
             Effect::Radio(command) => {
                 let line = command.encode();
@@ -142,66 +145,146 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     if store::data_partition()?.address != 0x610000 {
         return Err(io::Error::other("expected Mintley TRMNL X data partition").into());
     }
-    let mut sensor = Sensor::open()?;
+    println!("MINTLEY X storage layout verified");
+    let device = Device::boot(FlashStorage::open()?)?;
+    let apps = AppHost::open(bundled_apps);
+    println!(
+        "MINTLEY X storage ready, {} installed apps",
+        apps.installed()
+            .map_err(|e| io::Error::other(e.message()))?
+            .len()
+    );
+    crate::drivers::i2c::init()?;
+    println!("MINTLEY X probing IQS323");
+    let sensor = Sensor::open()?;
+    println!("MINTLEY X touch ready, initializing FastEPD");
     let mut panel = Panel::open()?;
+    println!("MINTLEY X display ready");
     let start = Instant::now();
-    let mut ui = ui::Panel::new(move || start.elapsed())
+    let mut ui = ui::Panel::retained(move || start.elapsed())
         .map_err(|error| io::Error::other(error.to_string()))?;
     let mut board = Board {
-        device: Device::boot(FlashStorage::open()?)?,
+        device,
         session: Session::default(),
         radio: Radio::open(),
-        apps: AppHost::open(bundled_apps),
+        apps,
         player: trmnl::App::start(),
         monitor: ServiceMonitor::default(),
+        flash_requested: false,
     };
+    board.session.enable_flash_mode();
     board.catalog();
     let mut setup = setup::Setup::open();
-    let mut input = TouchStream::default();
+    let input = touch::Reader::start(sensor, start)?;
+    let mut batch = Vec::with_capacity(32);
+    let mut burst = NavigationBurst::default();
     let mut idle = Idle::default();
     idle.activity(0);
+    let mut first_frame = true;
     loop {
         let elapsed = start.elapsed();
         let ms = elapsed.as_millis() as u64;
-        if setup.poll(&mut board) {
+        if setup.poll(&mut board) || crate::drivers::usb::host_connected() {
             idle.activity(ms);
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let sample = match sensor.poll() {
-            Ok(sample) => sample,
-            Err(error) => {
-                input.wait_for_release();
-                eprintln!("Touch input unavailable ({error})");
-                thread::sleep(Duration::from_millis(250));
-                None
-            }
+        let touching = {
+            let mut reader = input.lock().unwrap();
+            std::mem::swap(&mut reader.events, &mut batch);
+            !reader.stream.idle()
         };
-        for gesture in input.sample(ms, sample).into_iter().flatten() {
+        for (at, gesture) in batch.drain(..) {
             let effect = board.session.gesture(gesture);
+            burst.record(at, board.session.navigating());
             board.dispatch(effect, now)?;
             idle.activity(ms);
         }
-        if !input.idle() {
+        if touching {
             idle.activity(ms);
         }
         board.update(now, elapsed, setup.offset())?;
+        let requested = reboot::pending();
+        if requested.is_some() || std::mem::take(&mut board.flash_requested) {
+            // Never interrupt an SSH upload or a playlist cache commit.
+            if !ssh::active()
+                && !setup.shell_active()
+                && let Ok(_pause) = trmnl::WORK.try_lock()
+                && let Ok(_transfers) = wifi::TRANSFERS.try_write()
+            {
+                if requested == Some(reboot::Mode::Normal) {
+                    panel.power_down()?;
+                    thread::sleep(Duration::from_millis(100));
+                    unsafe { esp_idf_sys::esp_restart() }
+                }
+                board.session.set_asleep(false);
+                board.session.flash_mode_feedback(true);
+                if let Some(frame) = board.session.next_frame(elapsed) {
+                    panel.preview(false);
+                    ui.set_toast("");
+                    ui.present(&mut panel, Some(frame.screen), true)?;
+                }
+                panel.power_down()?;
+                println!("MINTLEY X restarting into ROM download mode");
+                thread::sleep(Duration::from_millis(100));
+                crate::drivers::usb::enter_flash_mode();
+            }
+            if requested.is_some() {
+                // The requesting shell and any in-flight transfer finish first.
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            board.session.flash_mode_feedback(false);
+            let message = "Close the USB shell, stop SSH and wait for playlist updates.";
+            println!("MINTLEY X {message}");
+            board
+                .session
+                .toast(Box::new(app_ui::Toast::new(message).unwrap()), elapsed);
+        }
+        {
+            let mut reader = input.lock().unwrap();
+            reader.navigating = board.session.navigating();
+            reader.typing = board.session.typing();
+            if !reader.events.is_empty() {
+                continue;
+            }
+        }
+        let response = burst.response(ms, touching, board.session.typing());
+        if response == Response::Wait {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        panel.preview(response == Response::Preview && board.session.navigating());
         if let Some(frame) = board.session.next_frame(elapsed) {
             ui.set_status(frame.status);
             ui.set_toast(frame.toast);
             ui.present(&mut panel, Some(frame.screen), frame.scene_changed)?;
-            continue; // Poll the bar again after a blocking e-paper refresh.
+            if first_frame {
+                first_frame = false;
+                println!("MINTLEY X READY");
+            }
+            // A queued tap takes precedence over a delayed quality pass.
+            continue;
+        }
+        if response != Response::Preview {
+            panel.settle()?;
         }
         let explicit = board.device.is_asleep();
-        if input.idle()
+        if !touching
             && !ssh::active()
+            && !setup.shell_active()
             && let Some(delay) = idle.sleep_ms(ms, now, board.device.next_refresh_at_ms(), explicit)
         {
-            match suspend::sleep(&mut sensor, &mut panel, &mut board.radio, delay) {
+            // Hold the sensor exclusively from wake arming through resume.
+            let mut reader = input.lock().unwrap();
+            if !reader.events.is_empty() || !reader.stream.idle() {
+                continue;
+            }
+            match suspend::sleep(&mut reader.sensor, &mut panel, &mut board.radio, delay) {
                 Ok(suspend::Wake::Touch) => {
-                    input.wait_for_release();
+                    reader.stream.wait_for_release();
                     idle.activity(start.elapsed().as_millis() as u64);
                 }
                 Ok(suspend::Wake::Timer) => {}

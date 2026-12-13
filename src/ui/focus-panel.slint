@@ -4,12 +4,13 @@ import { Ink, TouchFooter } from "theme.slint";
 import { AppCard, HomeScreen } from "home.slint";
 import { AppTile, AppsScreen } from "apps.slint";
 import { StatusBar } from "status-bar.slint";
+import { FlashScreen } from "flash.slint";
 import { Control, KeyRow, WirelessScreen } from "wireless.slint";
 export { Control, KeyRow } from "wireless.slint";
 export { AppCard, AppCardKind } from "home.slint";
 export { AppTile } from "apps.slint";
 
-export enum Surface { timer, home, apps, settings, app }
+export enum Surface { timer, home, apps, settings, app, flash }
 export enum FocusStatus { ready, running, paused, complete }
 
 export component FocusPanel inherits Window {
@@ -253,7 +254,8 @@ export component FocusPanel inherits Window {
         }
     }
 
-    if root.surface != Surface.app || !root.app-fullscreen : StatusBar {
+    if root.surface == Surface.flash : FlashScreen { }
+    if root.surface != Surface.flash && (root.surface != Surface.app || !root.app-fullscreen) : StatusBar {
         y: 0px;
         width: parent.width;
         clock: root.clock-label;

@@ -1,8 +1,7 @@
-use crate::drivers::display::{HEIGHT, WIDTH};
+use crate::drivers::display::{HEIGHT, STATUS_HEIGHT, WIDTH};
 use crate::os::display::Bitmap;
 use embedded_graphics::{pixelcolor::Gray4, prelude::*, primitives::Rectangle};
 
-const STATUS_HEIGHT: u32 = 68;
 const FOOTER_HEIGHT: u32 = 116;
 pub(super) const TOAST_WIDTH: u32 = 1140;
 pub(super) const TOAST_HEIGHT: u32 = 85;

@@ -58,7 +58,6 @@ pub fn request(
     {
         return Err(io::Error::other("expected HTTPS"));
     }
-    #[cfg(feature = "trmnl-x")]
     let _transfer = crate::drivers::wifi::TRANSFERS
         .read()
         .map_err(|_| io::Error::other("Wi-Fi transfer lock poisoned"))?;

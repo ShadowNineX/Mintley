@@ -1,0 +1,55 @@
+import { Ink } from "theme.slint";
+
+// The ROM has no panel driver. Leave a readable, static handoff on the glass.
+export component FlashScreen inherits Rectangle {
+    background: white;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 334px;
+        width: 312px;
+        height: 128px;
+        border-width: 13px;
+        border-radius: 64px;
+        border-color: Ink.strong;
+        Rectangle {
+            x: 54px;
+            y: 50px;
+            width: 204px;
+            height: 28px;
+            border-radius: 14px;
+            background: Ink.strong;
+            for pin in 8 : Rectangle {
+                x: 27px + pin * 20px;
+                y: 7px;
+                width: 10px;
+                height: 14px;
+                background: white;
+            }
+        }
+    }
+    Text {
+        y: 534px;
+        width: parent.width;
+        text: "USB flash mode";
+        font-weight: 700;
+        font-size: 112px;
+        horizontal-alignment: center;
+        color: Ink.strong;
+    }
+    Text {
+        y: 715px;
+        width: parent.width;
+        text: "Keep the dock and USB cable connected.";
+        font-size: 56px;
+        horizontal-alignment: center;
+        color: Ink.strong;
+    }
+    Text {
+        y: 840px;
+        width: parent.width;
+        text: "Watch the transfer and verification on your computer.\nThis screen stays still until the device restarts.";
+        font-size: 42px;
+        horizontal-alignment: center;
+        color: Ink.secondary;
+    }
+}

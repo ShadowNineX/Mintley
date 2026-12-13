@@ -8,8 +8,8 @@ use embedded_graphics::{
 };
 use esp_idf_sys::{self as sys, EspError, fastepd as epd};
 use mintley::drivers::display::{
-    DisplayDriver, FrameUpdate, HEIGHT, WIDTH,
-    gray4::{self, FRAME_BYTES, ROW_BYTES, Waveform},
+    DisplayDriver, FrameUpdate, GRAY_PASSES, HEIGHT, PARTIAL_PASSES, Refresh, RefreshPolicy, WIDTH,
+    gray4::{self, FRAME_BYTES, MASK_BYTES},
 };
 use std::{ptr, slice, sync::Mutex};
 
@@ -17,7 +17,8 @@ const IO_ERROR: EspError = EspError::from_infallible::<{ sys::ESP_FAIL }>();
 const INVALID_STATE: EspError =
     EspError::from_infallible::<{ sys::ESP_ERR_INVALID_STATE as i32 }>();
 const NO_MEMORY: EspError = EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM as i32 }>();
-static GRAY_TABLE: &[u8; 16 * 9] = include_bytes!(concat!(env!("OUT_DIR"), "/graytable.bin"));
+const GRAY_TABLE: &[u8; 16 * GRAY_PASSES as usize] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/graytable.bin"));
 
 // FastEPD owns process-global LCD, lookup table and I2C handles. Take it once
 // per boot. Serialize modem access with every panel operation using the bus.
@@ -49,9 +50,9 @@ pub fn modem_off() -> Result<(), EspError> {
 
 pub struct Panel {
     state: epd::FASTEPDSTATE,
-    rows: Vec<u32>,
-    pending: Vec<u32>,
-    cycle: u8,
+    last: Vec<u8>,
+    refresh: RefreshPolicy,
+    interactive: bool,
 }
 
 impl Panel {
@@ -71,9 +72,9 @@ impl Panel {
         drop(board);
         let mut panel = Self {
             state,
-            rows: Vec::new(),
-            pending: Vec::new(),
-            cycle: 0,
+            last: Vec::new(),
+            refresh: RefreshPolicy::default(),
+            interactive: false,
         };
         check(rc)?;
         let state = &mut panel.state;
@@ -87,7 +88,7 @@ impl Panel {
         {
             return Err(INVALID_STATE);
         }
-        state.iPartialPasses = 3;
+        state.iPartialPasses = PARTIAL_PASSES.into();
         state.iFullPasses = 3;
         check(unsafe { epd::bbepSetMode(state, epd::BB_MODE_4BPP as i32) })?;
         // FastEPD retains the pointer. The stock X table lives for all of boot.
@@ -95,11 +96,12 @@ impl Panel {
         // Initialize both nibbles before any single-pixel writes can read them.
         unsafe { state.pCurrent.write_bytes(0xff, FRAME_BYTES) };
         power::configure()?;
-        // Avoid allocating or fragmenting the heap on every repaint.
-        for rows in [&mut panel.rows, &mut panel.pending] {
-            rows.try_reserve_exact(HEIGHT as usize)
-                .map_err(|_| NO_MEMORY)?;
-        }
+        // FastEPD's pPrevious is inside pCurrent in 4-bit mode. Keep our
+        // own last frame and reuse it as scratch while the panel is busy.
+        panel
+            .last
+            .try_reserve_exact(FRAME_BYTES)
+            .map_err(|_| NO_MEMORY)?;
         *BOARD.lock().map_err(|_| INVALID_STATE)? = Lifecycle::Ready;
         Ok(panel)
     }
@@ -110,30 +112,54 @@ impl Panel {
         power::off(&mut self.state)
     }
 
-    fn update(&mut self, waveform: Waveform) -> Result<(), EspError> {
-        let _guard = ready()?;
-        let mut rect;
-        let (clear, clip) = match waveform {
-            Waveform::Slow => (epd::CLEAR_SLOW, ptr::null_mut()),
-            Waveform::Fast(rows) => {
-                rect = epd::BB_RECT {
-                    x: 0,
-                    y: rows.start as i32,
-                    w: WIDTH as i32,
-                    h: rows.len() as i32,
-                };
-                (epd::CLEAR_FAST, &mut rect as *mut _)
-            }
+    pub fn preview(&mut self, interactive: bool) {
+        self.interactive = interactive;
+    }
+
+    pub fn settle(&mut self) -> Result<(), EspError> {
+        if let Some(mode) = self.refresh.settle() {
+            let _guard = ready()?;
+            self.full(mode)?;
+        }
+        Ok(())
+    }
+
+    fn fast(&mut self) -> Result<(), EspError> {
+        let state = &mut self.state;
+        let frame = unsafe { slice::from_raw_parts(state.pCurrent, FRAME_BYTES) };
+        let planes = unsafe { slice::from_raw_parts_mut(state.pTemp, MASK_BYTES * 2) };
+        if !gray4::preview(&self.last, frame, planes) {
+            return Ok(());
+        }
+        // FastEPD uses pTemp for its transition LUT. Reuse the old frame
+        // for its simultaneous old/new planes, retaining pCurrent at 4 bpp.
+        self.last[..planes.len()].copy_from_slice(planes);
+        let result = power::on(state).and_then(|()| {
+            let mut view = *state;
+            view.mode = epd::BB_MODE_1BPP as u8;
+            view.prev_mode = view.mode;
+            let (before, after) = self.last.split_at_mut(MASK_BYTES);
+            view.pPrevious = before.as_mut_ptr();
+            view.pCurrent = after.as_mut_ptr();
+            check(unsafe { epd::bbepPartialUpdate(&mut view, true, 0, HEIGHT as i32 - 1) })
+        });
+        result.and(power::off(state))
+    }
+
+    fn full(&mut self, mode: Refresh) -> Result<(), EspError> {
+        // Use the stock full black/white clean when a preview settles.
+        // A selective erase left the old Settings list visible on the X.
+        let clear = if mode == Refresh::SlowClear {
+            epd::CLEAR_SLOW
+        } else {
+            epd::CLEAR_FAST
         };
         let state = &mut self.state;
-        let refresh = power::on(state).and_then(|()| {
-            // SAFETY: The powered, initialized state and clip live for this
-            // synchronous update. FastEPD drives its own mirrored DMA scanout.
-            check(unsafe { epd::bbepFullUpdate(state, clear as i32, false, clip) })
+        let result = power::on(state).and_then(|()| {
+            check(unsafe { epd::bbepFullUpdate(state, clear as i32, false, ptr::null_mut()) })
         });
-        // Also shut down when power-good or the transfer failed.
-        let shutdown = power::off(state);
-        refresh.and(shutdown)
+        result.and(power::off(state))?;
+        Ok(())
     }
 }
 
@@ -154,6 +180,40 @@ impl OriginDimensions for Panel {
 impl DrawTarget for Panel {
     type Color = Gray4;
     type Error = EspError;
+
+    fn fill_contiguous<I: IntoIterator<Item = Gray4>>(
+        &mut self,
+        area: &embedded_graphics::primitives::Rectangle,
+        colors: I,
+    ) -> Result<(), EspError> {
+        let Point { x, y } = area.top_left;
+        if area.size.height != 1
+            || x < 0
+            || y as u32 >= HEIGHT
+            || area.size.width > WIDTH.saturating_sub(x as u32)
+        {
+            return self.draw_iter(area.points().zip(colors).map(|(p, c)| Pixel(p, c)));
+        }
+        // Slint delivers horizontal spans. Pack two pixels at a time without
+        // calculating a Point or reading the old byte for every pixel.
+        let frame = unsafe { slice::from_raw_parts_mut(self.state.pCurrent, FRAME_BYTES) };
+        let mut pixels = colors.into_iter().take(area.size.width as usize);
+        let mut offset = y as usize * gray4::ROW_BYTES + x as usize / 2;
+        if x & 1 != 0
+            && let Some(pixel) = pixels.next()
+        {
+            frame[offset] = (frame[offset] & 0xf0) | pixel.luma();
+            offset += 1;
+        }
+        while let Some(first) = pixels.next() {
+            let second = pixels
+                .next()
+                .map_or_else(|| frame[offset] & 15, |p| p.luma());
+            frame[offset] = (first.luma() << 4) | second;
+            offset += 1;
+        }
+        Ok(())
+    }
 
     fn draw_iter<I: IntoIterator<Item = Pixel<Gray4>>>(
         &mut self,
@@ -178,28 +238,28 @@ impl DisplayDriver for Panel {
     }
 
     fn present(&mut self, update: FrameUpdate) -> Result<bool, EspError> {
-        if matches!(update, FrameUpdate::Unchanged) && !self.rows.is_empty() {
-            return Ok(false);
-        }
-        // Compare finished rows, not intermediate draws. A second full frame
-        // would cost another 1.25 MiB, and FastEPD's pPrevious aliases pCurrent.
         let frame = unsafe { slice::from_raw_parts(self.state.pCurrent, FRAME_BYTES) };
-        self.pending.clear();
-        self.pending.extend(
-            frame
-                .chunks_exact(ROW_BYTES)
-                .map(|row| unsafe { sys::esp_rom_crc32_le(0, row.as_ptr(), ROW_BYTES as u32) }),
-        );
-        let scene = matches!(update, FrameUpdate::Scene);
-        let Some(waveform) = gray4::plan(&self.rows, &self.pending, self.cycle, scene) else {
+        let Some(mode) = self
+            .refresh
+            .next(&self.last, frame, update, self.interactive)
+        else {
             return Ok(false);
         };
-        if let Err(error) = self.update(waveform) {
-            self.rows.clear();
+        let _guard = ready()?;
+        let result = if mode == Refresh::Partial {
+            self.fast()
+        } else {
+            self.full(mode)
+        };
+        if let Err(error) = result {
+            self.refresh = RefreshPolicy::default();
+            self.last.clear();
             return Err(error);
         }
-        std::mem::swap(&mut self.rows, &mut self.pending);
-        self.cycle = self.cycle.wrapping_add(1);
+        // Only a completed transfer becomes the reference for the next diff.
+        let frame = unsafe { slice::from_raw_parts(self.state.pCurrent, FRAME_BYTES) };
+        self.last.clear();
+        self.last.extend_from_slice(frame);
         Ok(true)
     }
 }

@@ -57,7 +57,7 @@ impl Target {
             (Self::Esp(emu), Effect::Remove(id)) => {
                 emu.send_app(&format!("~uninstall {}\n", id.as_str()))?
             }
-            (_, Effect::None) | (Self::Native(_), _) => {}
+            (_, Effect::None | Effect::EnterFlashMode) | (Self::Native(_), _) => {}
         }
         Ok(true)
     }

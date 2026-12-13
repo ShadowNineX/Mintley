@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn apps_use_the_same_unix_paths_as_ssh() {
+    let root = Path::new(ROOT);
+    assert_eq!(path("/").unwrap(), root);
+    assert_eq!(
+        path("/../../etc/keyboard").unwrap(),
+        root.join("etc/keyboard")
+    );
+    assert_eq!(path("/home/trmnl").unwrap(), root.join("home/trmnl"));
+    assert!(path("home/trmnl").is_err());
+    assert!(path("/home/..\\ssh").is_err());
+}
+
+#[test]
 fn absolute_and_relative_paths_stay_in_the_visible_namespace() {
     assert_eq!(resolve("/home", "drafts/../note").unwrap(), "/home/note");
     assert_eq!(
@@ -43,14 +56,15 @@ fn public_files_are_writable_and_executable_names_are_managed() {
 fn provisioning_retains_user_configuration() {
     let dir = std::env::temp_dir().join(format!("mintley-vfs-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    provision(&dir).unwrap();
+    provision(&dir, ["ls", "clear"]).unwrap();
     fs::write(dir.join("etc/keyboard"), "sv\n").unwrap();
-    provision(&dir).unwrap();
+    provision(&dir, ["ls", "clear"]).unwrap();
     assert_eq!(
         fs::read_to_string(dir.join("etc/keyboard")).unwrap(),
         "sv\n"
     );
     assert!(dir.join("bin/ls").is_file());
+    assert!(dir.join("bin/clear").is_file());
     assert!(dir.join("usr/bin").is_dir());
     assert!(dir.join("home/trmnl").is_dir());
     fs::remove_dir_all(dir).unwrap();

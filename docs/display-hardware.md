@@ -30,17 +30,13 @@ on GPIO39/40 is available. FastEPD owns the frame in PSRAM. Even pixels
 occupy the high nibble, black is 0 and white is 15. The driver applies
 mirroring at scanout. The packed frame uses 1,314,144 bytes and FastEPD
 also reserves 657,072 bytes of scratch space, a DMA line buffer and
-lookup tables. Mintley preallocates two sets of row checksums, 11,232 bytes
-in total.
+lookup tables. Mintley keeps the last packed frame in another 1,314,144 bytes of PSRAM.
 
-Mintley compares CRC32 values for the completed rows. Identical frames
-skip refresh. A changed scene uses the whole panel. For smaller edits,
-the X backend clips the grayscale waveform to the affected rows, with
-a minimum of two rows. The first update and every eighth update after it
-use a full slow clear. Other updates use a fast clear. FastEPD's
-differential update would treat part of the 4-bit frame as a previous
-plane, so this backend uses `bbepFullUpdate` with an optional rectangle.
-The simulator's partial refresh effect is an approximation.
+The [refresh policy](../src/drivers/display.rs) compares completed frames byte for byte. It skips duplicates. While navigating, the [mask generator](../src/drivers/display/gray4.rs) compares the old and new frames as monochrome planes. FastEPD's `bbepPartialUpdate` scans all rows with three drive passes and a neutral pass. Only changed bits receive a transition. This avoids a visible seam where a clipped row update used to stop. A status-only tick also uses this path and does not schedule a cleanup by itself.
+
+The [touch reader](../src/os/esp/board/touch.rs) keeps sampling during panel transfers. The [navigation scheduler](../src/os/navigation.rs) batches closely spaced input for 20 ms, up to 80 ms with active contact. After 2.5 seconds without navigation, or 5 seconds on the keyboard, one slow clear and the stock nine-pass table restore all 16 gray levels. Initial and periodic full updates also use a slow clear. Other full updates use a fast clear. This follows the [stock X menu's use of partial selection updates](https://github.com/usetrmnl/trmnl-firmware/blob/43ee9a292923acfb495c10daf73bed05442414e5/src/menu.cpp#L204-L251) with Mintley's own timed return to grayscale.
+
+The [simulator](../src/simulator/peripherals/epaper.rs) uses the same decisions, masks and pass counts. It approximates each pass at 32 ms, keeps only the newest waiting frame and excludes the touchbar from panel flashes. It cannot predict physical ghosting or temperature-dependent response.
 
 [Power control](../src/drivers/esp/panel/power.rs) shares FastEPD's
 expander state and serializes display and ESP32-C5 operations. The

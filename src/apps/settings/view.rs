@@ -1,8 +1,8 @@
 use crate::ui::{Control, SettingsView};
 
 use super::{
-    APP_SETTINGS, BACK, BLE, DISCONNECT, FIRST_RESULT, NEXT, PAGE_SIZE, PREVIOUS, Phase, Radio,
-    SCAN, Settings, WIFI,
+    APP_SETTINGS, BACK, BLE, DISCONNECT, FIRST_RESULT, NEXT, PAGE_SIZE, POWER, PREVIOUS, Phase,
+    Radio, SCAN, SYSTEM, Settings, WIFI,
 };
 use crate::os::apps::AppId;
 
@@ -22,6 +22,9 @@ impl Settings {
                 self.available,
             ))
         }));
+        if self.flash_mode {
+            controls.push(control(SYSTEM, "System", "Enter flash mode", true));
+        }
         controls.push(control(BACK, "Back", "", true));
         controls
     }
@@ -54,13 +57,17 @@ impl Settings {
             } else {
                 "Wireless uses the ESP firmware".into()
             },
-            label: if self.radio == Radio::Wifi {
+            label: if network.off {
+                ""
+            } else if self.radio == Radio::Wifi {
                 "Available networks"
             } else {
                 "Nearby devices"
             }
             .into(),
-            empty: if self.available {
+            empty: if network.off {
+                format!("Turn on {} to scan and connect.", self.radio.title()).into()
+            } else if self.available {
                 empty.into()
             } else {
                 "".into()
@@ -73,6 +80,18 @@ impl Settings {
             focus: self.focus,
             controls: {
                 let mut controls = vec![control(BACK, "Back to Settings", "", true)];
+                if self.available {
+                    controls.push(Control {
+                        toggle: true,
+                        checked: !network.off,
+                        ..control(
+                            POWER,
+                            self.radio.title(),
+                            if network.off { "Off" } else { "On" },
+                            true,
+                        )
+                    });
+                }
                 if self.available && network.scan_allowed() {
                     controls.push(control(SCAN, "Scan", "", true));
                 }
@@ -125,5 +144,6 @@ pub(super) fn control(action: i32, label: &str, detail: &str, enabled: bool) -> 
         detail: detail.into(),
         enabled,
         action,
+        ..Control::default()
     }
 }

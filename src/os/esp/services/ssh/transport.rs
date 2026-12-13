@@ -23,24 +23,17 @@ use wolf::{
     WS_SessionType_WOLFSSH_SESSION_TERMINAL as WS_TERMINAL,
 };
 
-use super::Session;
-use super::{
-    apps,
-    keys::{self, AuthorizedKey},
-    terminal,
-};
+use super::super::terminal::{self, COMMAND_LIMIT, IDLE_TIMEOUT, OUTPUT_LIMIT};
+use super::super::{reboot, shell::Session};
+use super::keys::{self, AuthorizedKey};
 
 use mintley::os::filesystem::HOME;
-pub(super) const COMMAND_LIMIT: usize = 256;
-const OUTPUT_LIMIT: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 
-#[cfg(feature = "trmnl-x")]
 pub(super) fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
@@ -168,12 +161,12 @@ fn listen(port: u16) -> Result<(), &'static str> {
         events: sys::POLLIN as _,
         revents: 0,
     };
-    while !stopping() {
+    while !stopping() && reboot::pending().is_none() {
         let ready = unsafe { sys::lwip_poll(&mut readiness, 1, IO_TIMEOUT.as_millis() as c_int) };
         if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             break;
         }
-        if ready > 0 && !stopping() {
+        if ready > 0 && !stopping() && reboot::pending().is_none() {
             match listener.accept() {
                 Ok((mut stream, _)) => server.serve(&mut stream),
                 Err(error)
@@ -274,7 +267,7 @@ impl<'a> Channel<'a> {
                     .iter()
                     .all(|byte| matches!(byte, b'\t' | b' '..=b'~'))
             {
-                return Session::open().map_or(1, |mut shell| shell.run(command, self, apps));
+                return Session::open().map_or(1, |mut shell| shell.run(command, self));
             }
         }
         let _ = self.write_all(b"Invalid command\n");
@@ -295,8 +288,14 @@ impl<'a> Channel<'a> {
             }
         }
     }
+}
 
-    pub(super) fn reset_budget(&mut self) {
+impl terminal::Transport for Channel<'_> {
+    fn stopping(&self) -> bool {
+        stopping()
+    }
+
+    fn reset_budget(&mut self) {
         self.budget = OUTPUT_LIMIT;
     }
 }

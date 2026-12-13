@@ -22,6 +22,10 @@ impl Default for TouchStream {
 }
 
 impl TouchStream {
+    pub fn take_step(&mut self, typing: bool) -> Option<Gesture> {
+        self.gestures.take_step(typing)
+    }
+
     pub fn idle(&self) -> bool {
         !self.suppress && self.contact == Contact::Up
     }

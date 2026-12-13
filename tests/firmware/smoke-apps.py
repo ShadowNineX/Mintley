@@ -308,6 +308,25 @@ async def smoke_ssh(clock_package=None):
             await ssh("apps list", identity=wrong_key, code=255)
             assert (await ssh("pwd")).strip() == b"/home"
             assert (await ssh("cd /; pwd")).strip() == b"/"
+            assert (await ssh("/bin/cd /etc; /bin/pwd")).strip() == b"/etc"
+            assert b"ls [-" in await ssh("help ls")
+            assert b"reboot [bootloader]" in await ssh("help reboot")
+            assert await ssh("clear") == b"\x1b[H\x1b[2J\x1b[3J"
+            assert await ssh("/bin/clear -x") == b"\x1b[H\x1b[2J"
+            assert b"Usage: reboot" in await ssh("reboot invalid", code=2)
+            assert b"physical TRMNL X" in await ssh("reboot bootloader", code=1)
+            assert b"invalid option" in await ssh("ls -z", code=2)
+            await ssh("echo test > .hidden; cp .hidden visible")
+            assert b".hidden" not in await ssh("ls")
+            listing = (await ssh("ls -lah")).splitlines()
+            assert [line.split()[-1] for line in listing][:3] == [b".", b"..", b".hidden"]
+            assert any(line.startswith(b"-rw") and line.endswith(b" visible") for line in listing)
+            assert (await ssh("/bin/ls -A")).splitlines() == [b".hidden", b"trmnl", b"visible"]
+            assert b"clear" in await ssh("ls -l -a -h /bin")
+            assert b"-r-x" in await ssh("ls -ld /bin/clear")
+            await ssh("ls -a > listing; cat listing")
+            assert b".hidden" in await ssh("cat listing")
+            assert (await ssh("ls -- /etc/keyboard")).strip() == b"/etc/keyboard"
             assert b"ID=mintley" in await ssh("/bin/cat /etc/os-release")
             assert b"clock" in await ssh("ls /usr/bin")
             assert b"cat" in await ssh("ls /bin")
@@ -328,9 +347,11 @@ async def smoke_ssh(clock_package=None):
             assert await ssh("cat drafts/note.txt") == b"hello"
             terminal = await client(
                 "ssh", *common, "-tt", "-p", port, "-i", str(key), address,
-                data=b'echo "live terminal"\nexit\n',
+                data=b'clear\necho "live\x0c terminal"\nexit\n',
             )
             assert b"live terminal" in terminal.splitlines()
+            assert b"\x1b[H\x1b[2J\x1b[3Jmintley> " in terminal
+            assert b'\x1b[H\x1b[2Jmintley> echo "live' in terminal
 
             fixture = root / "hello.wasm"
             downloaded = root / "returned.wasm"
@@ -380,6 +401,8 @@ async def smoke_ssh(clock_package=None):
             assert b"settings [system] Settings" in contents
             if clock_package:
                 assert b"clock" in contents.splitlines()
+            assert b"Restarting Mintley" in await ssh("reboot", identity=wrong_key)
+            await console.expect("MINTLEY READY", timeout=15)
         assert known_hosts.read_bytes() == host_key
     print("SSH authentication, shell, SFTP, app management, and host key persistence passed.")
     if clock_package:

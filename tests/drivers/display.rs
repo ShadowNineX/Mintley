@@ -1,24 +1,53 @@
 use super::*;
 
 #[test]
-fn full_refresh_replaces_the_ninth_partial_update() {
+fn preview_burst_needs_one_slow_clean_and_no_duplicate_transfer() {
     let mut policy = RefreshPolicy::default();
-    assert_eq!(policy.next(0, 100, true), None);
-    assert_eq!(policy.next(1, 100, false), Some(Refresh::Full));
-    for _ in 0..MAX_PARTIALS {
-        assert_eq!(policy.next(1, 100, false), Some(Refresh::Partial));
-        assert_eq!(policy.next(0, 100, false), None);
+    let a = [255; 4];
+    let b = [0; 4];
+    assert_eq!(
+        policy.next(&[], &a, FrameUpdate::Scene, true),
+        Some(Refresh::SlowClear)
+    );
+    assert_eq!(policy.next(&a, &a, FrameUpdate::Scene, true), None);
+    assert_eq!(policy.settle(), None);
+    for _ in 0..15 {
+        assert_eq!(
+            policy.next(&a, &b, FrameUpdate::Content, true),
+            Some(Refresh::Partial)
+        );
+        assert_eq!(
+            policy.next(&b, &a, FrameUpdate::Scene, true),
+            Some(Refresh::Partial)
+        );
     }
-    assert_eq!(policy.next(1, 100, false), Some(Refresh::Full));
-    assert_eq!(policy.next(1, 100, false), Some(Refresh::Partial));
+    assert_eq!(policy.settle(), Some(Refresh::SlowClear));
+    assert_eq!(policy.settle(), None);
 }
 
 #[test]
-fn scene_and_large_pixel_changes_refresh_the_whole_panel() {
+fn minute_updates_are_differential_and_full_updates_follow_the_x_cadence() {
     let mut policy = RefreshPolicy::default();
-    assert_eq!(policy.next(1, 101, false), Some(Refresh::Full));
-    assert_eq!(policy.next(20, 101, false), Some(Refresh::Partial));
-    assert_eq!(policy.next(21, 101, false), Some(Refresh::Full));
-    assert_eq!(policy.next(1, 101, true), Some(Refresh::Full));
-    assert_eq!(policy.next(0, 101, true), None);
+    let a = vec![255; gray4::FRAME_BYTES];
+    let mut b = a.clone();
+    b[0] = 0;
+    assert_eq!(
+        policy.next(&[], &a, FrameUpdate::Scene, false),
+        Some(Refresh::SlowClear)
+    );
+    assert_eq!(
+        policy.next(&a, &b, FrameUpdate::Content, false),
+        Some(Refresh::Partial)
+    );
+    assert_eq!(policy.settle(), None);
+    for _ in 1..8 {
+        assert_eq!(
+            policy.next(&a, &b, FrameUpdate::Scene, false),
+            Some(Refresh::FastClear)
+        );
+    }
+    assert_eq!(
+        policy.next(&a, &b, FrameUpdate::Scene, false),
+        Some(Refresh::SlowClear)
+    );
 }

@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn only_the_status_strip_can_skip_the_idle_cleanup() {
+    let last = vec![255; FRAME_BYTES];
+    let mut next = last.clone();
+    put(&mut next, 10, 67, 1);
+    assert!(status_only(&last, &next));
+    assert!(!status_only(&[], &next));
+    put(&mut next, 10, 68, 1);
+    assert!(!status_only(&last, &next));
+}
+
+#[test]
 fn packed_pixels_preserve_the_other_nibble_and_clip_to_the_panel() {
     let mut bytes = [0xff; ROW_BYTES * 2];
     put(&mut bytes, 0, 0, 0);
@@ -19,25 +30,42 @@ fn packed_pixels_preserve_the_other_nibble_and_clip_to_the_panel() {
 }
 
 #[test]
-fn ignores_repaints_and_periodically_cleans_the_panel() {
-    let last = [1, 1, 1, 1, 1];
-    let next = [1, 2, 1, 2, 1];
-    assert_eq!(plan(&[], &last, 0, false), Some(Waveform::Slow));
-    assert_eq!(plan(&last, &last, 8, true), None);
-    assert_eq!(plan(&last, &next, 7, false), Some(Waveform::Fast(1..4)));
-    assert_eq!(plan(&last, &next, 7, true), Some(Waveform::Fast(0..5)));
-    assert_eq!(plan(&last, &next, 8, false), Some(Waveform::Slow));
+fn preview_updates_each_changed_pixel_and_leaves_the_rest_idle() {
+    let mut previous = vec![0x78; FRAME_BYTES];
+    let mut next = previous.clone();
+    let mut scratch = vec![0xff; MASK_BYTES * 2];
+    assert!(!preview(&previous, &next, &mut scratch));
+    for (x, y) in [(0, 0), (27, 24), (212, 318), (213, 318), (1871, 1403)] {
+        put(&mut previous, x, y, 0);
+        put(&mut next, x, y, 15);
+    }
+    assert!(preview(&previous, &next, &mut scratch));
+    let (a, b) = scratch.split_at(MASK_BYTES);
+    assert_eq!(a[0] ^ b[0], 0x80);
+    assert_eq!(a[MASK_BYTES - 1] ^ b[MASK_BYTES - 1], 1);
+    assert_eq!(
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a ^ b).count_ones())
+            .sum::<u32>(),
+        5
+    );
+    assert_eq!(next[318 * ROW_BYTES + 106], 0xff);
 }
 
 #[test]
-fn single_row_dirt_at_either_edge_has_a_valid_clip() {
-    let last = [0; 4];
-    assert_eq!(
-        plan(&last, &[1, 0, 0, 0], 1, false),
-        Some(Waveform::Fast(0..2))
-    );
-    assert_eq!(
-        plan(&last, &[0, 0, 0, 1], 1, false),
-        Some(Waveform::Fast(2..4))
-    );
+fn preview_keeps_pale_selection_fills_visible_and_preserves_every_source_shade() {
+    let white = [0xff; 8];
+    let mut scratch = [0; 4];
+    let fills = [0xee; 8];
+    assert!(preview(&white, &fills, &mut scratch));
+    assert_ne!(scratch[2], 0);
+    assert_ne!(scratch[2], 255);
+    let mut shades = [0; 8];
+    for shade in 0..16 {
+        put(&mut shades, shade, 0, shade as u8);
+    }
+    let copy = shades;
+    preview(&fills, &shades, &mut scratch);
+    assert_eq!(shades, copy);
 }

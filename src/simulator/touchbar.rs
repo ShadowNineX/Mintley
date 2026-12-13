@@ -12,6 +12,10 @@ pub struct Touchbar {
 }
 
 impl Touchbar {
+    pub fn touching(&self) -> bool {
+        self.tracking_bar || self.keyboard_chord.is_some()
+    }
+
     pub fn new() -> Self {
         Self {
             recognizer: GestureRecognizer::new(display::WIDTH),
@@ -27,6 +31,8 @@ impl Touchbar {
         keyboard: &Keyboard,
         focused: bool,
         input_time: u64,
+        navigating: bool,
+        typing: bool,
     ) -> Vec<Gesture> {
         let size = window.get_size();
         let mouse_down = window.get_mouse_down(MouseButton::Left);
@@ -65,6 +71,7 @@ impl Touchbar {
                 .filter(|_| self.tracking_bar)
                 .map_or(Contact::Cancel, Contact::At)
         } else {
+            self.tracking_bar = false;
             Contact::Up
         };
         self.mouse_was_down = mouse_down;
@@ -74,6 +81,9 @@ impl Touchbar {
                 .into_iter()
                 .flatten(),
         );
+        if navigating {
+            gestures.extend(self.recognizer.take_step(typing));
+        }
         gestures
     }
 }

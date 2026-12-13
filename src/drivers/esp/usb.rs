@@ -8,17 +8,53 @@ const _: () = assert!(sys::CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG == 1);
 
 pub struct Console;
 
+/// ESP-IDF monitors USB start-of-frame packets. Power from a charger alone
+/// does not count as a host. Manual light sleep can strand an enumerated COM
+/// port on Windows even after the touchbar wakes the rest of the board.
+pub fn host_connected() -> bool {
+    unsafe { sys::usb_serial_jtag_is_connected() }
+}
+
+/// ESP-IDF uses the S3 RTC download latch before a software restart.
+/// This is volatile. No eFuse, flash sector or OTA selection is changed.
+pub fn enter_flash_mode() -> ! {
+    let download = sys::RTC_CNTL_FORCE_DOWNLOAD_BOOT_V << sys::RTC_CNTL_FORCE_DOWNLOAD_BOOT_S;
+    unsafe {
+        std::ptr::write_volatile(sys::RTC_CNTL_OPTION1_REG as *mut u32, download);
+        sys::esp_restart()
+    }
+}
+
 impl Console {
     pub fn open() -> io::Result<Self> {
-        // ESP-IDF maps stdin to the VFS device selected by sdkconfig.
-        if unsafe { sys::fcntl(0, sys::F_SETFL as i32, sys::O_NONBLOCK as i32) } < 0 {
-            return Err(io::Error::last_os_error());
+        // The default console can print boot logs without a receive ring.
+        // Install it once, before the board starts polling or opens a shell.
+        if !unsafe { sys::usb_serial_jtag_is_driver_installed() } {
+            let mut config = sys::usb_serial_jtag_driver_config_t {
+                tx_buffer_size: 1024,
+                rx_buffer_size: 2048,
+            };
+            sys::EspError::convert(unsafe { sys::usb_serial_jtag_driver_install(&mut config) })
+                .map_err(io::Error::other)?;
+            unsafe { sys::esp_vfs_usb_serial_jtag_use_driver() };
         }
         Ok(Self)
     }
 
     pub fn read(&self, bytes: &mut [u8]) -> usize {
-        let count = unsafe { sys::read(0, bytes.as_mut_ptr().cast(), bytes.len()) };
+        // No VFS line buffering. The poller and terminal take turns owning RX.
+        let count = unsafe {
+            sys::usb_serial_jtag_read_bytes(bytes.as_mut_ptr().cast(), bytes.len() as u32, 0)
+        };
         count.max(0) as usize
+    }
+
+    pub fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        let count =
+            unsafe { sys::usb_serial_jtag_write_bytes(bytes.as_ptr().cast(), bytes.len(), 10) };
+        if count <= 0 && !bytes.is_empty() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(count.max(0) as usize)
     }
 }

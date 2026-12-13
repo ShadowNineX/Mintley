@@ -64,6 +64,8 @@ enum Layer {
     Foreground,
     Settings,
     TrmnlSettings,
+    ConfirmFlash,
+    FlashMode,
 }
 
 #[derive(Default)]
@@ -83,6 +85,29 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn navigating(&self) -> bool {
+        !self.asleep
+            && match self.layer {
+                Layer::Settings | Layer::TrmnlSettings => true,
+                Layer::Foreground => matches!(self.scene, Scene::Home | Scene::Apps),
+                Layer::ConfirmFlash | Layer::FlashMode => false,
+            }
+    }
+
+    /// Only platforms with an onboard ROM download mode expose this action.
+    pub fn enable_flash_mode(&mut self) {
+        self.settings.flash_mode = true;
+    }
+
+    pub fn flash_mode_feedback(&mut self, ready: bool) {
+        self.layer = if ready {
+            Layer::FlashMode
+        } else {
+            Layer::Settings
+        };
+        self.dirty = true;
+    }
+
     pub fn typing(&self) -> bool {
         self.layer == Layer::Settings && self.settings.typing()
     }

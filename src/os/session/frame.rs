@@ -32,6 +32,14 @@ impl Session {
         self.dirty = false;
         let screen = match self.layer {
             Layer::Settings => Screen::Settings(self.settings.view()),
+            Layer::ConfirmFlash => Screen::App(AppView {
+                title: "Enter flash mode?".into(),
+                message: "Mintley will restart into the USB bootloader. Your files stay on the device.",
+                bitmap: None,
+                fullscreen: false,
+                controls: ["Cancel", "Restart", ""],
+            }),
+            Layer::FlashMode => Screen::Flash,
             Layer::TrmnlSettings => {
                 let back = if matches!(self.scene, Scene::Player(_)) {
                     "Back to playlist"

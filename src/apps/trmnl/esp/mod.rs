@@ -15,7 +15,7 @@ use mintley::apps::trmnl::{
     setup::{self, DeviceLink, SETUP_URL, SetupError},
     wire::{AccountStatus, PLAYLIST_DIRECTORY, Pairing, Source, Status},
 };
-use mintley::os::{background::ServiceContext, display::Rotation};
+use mintley::os::{background::ServiceContext, display::Rotation, filesystem};
 
 mod identity;
 mod preferences;
@@ -30,10 +30,12 @@ const VERSION_HEADER: &CStr =
         Err(_) => panic!("invalid firmware version"),
     };
 const MAX_COMMAND: usize = 1024;
+#[cfg(feature = "trmnl-x")]
+pub(crate) static WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const CACHE_HEADER: usize = 9;
 const CACHE_LIMIT: usize = 400 * 1024;
-const CACHE: &str = "/data/root/var/lib/trmnl/screen.cache";
-const NEXT_CACHE: &str = "/data/root/var/lib/trmnl/screen.next";
+const CACHE: &str = "/var/lib/trmnl/screen.cache";
+const NEXT_CACHE: &str = "/var/lib/trmnl/screen.next";
 
 enum Command {
     Open,
@@ -188,7 +190,8 @@ impl Player {
         let mut next = Schedule::default();
         let mut last = None;
         if preferences.source == Source::Cloud
-            && let Ok(cache) = read_limited(Path::new(CACHE), CACHE_HEADER + CACHE_LIMIT)
+            && let Ok(path) = filesystem::path(CACHE)
+            && let Ok(cache) = read_limited(&path, CACHE_HEADER + CACHE_LIMIT)
             && let Some((&1, cache)) = cache.split_first()
             && let Some((deadline, image)) = cache.split_at_checked(8)
             && Frame::decode(image).is_ok()
@@ -229,6 +232,8 @@ impl Player {
                 let Ok(command) = commands.recv() else { return };
                 Some(command)
             };
+            #[cfg(feature = "trmnl-x")]
+            let _work = WORK.lock().unwrap();
             if let Some(command) = command {
                 self.handle(command);
             }
@@ -369,7 +374,7 @@ impl Player {
             return Pairing::Unavailable;
         }
         if !same_token {
-            let _ = fs::remove_file(CACHE);
+            let _ = filesystem::path(CACHE).and_then(fs::remove_file);
             if self.preferences.source == Source::Cloud {
                 self.last = None;
                 self.last_filename = None;
@@ -567,18 +572,20 @@ impl Player {
         {
             use std::io::Write as _;
             let _ = (|| -> io::Result<()> {
-                let mut file = File::create(NEXT_CACHE)?;
+                let pending = filesystem::path(NEXT_CACHE)?;
+                let mut file = File::create(&pending)?;
                 file.write_all(&[1])?;
                 file.write_all(&deadline.to_le_bytes())?;
                 file.write_all(image)?;
                 file.sync_all()?;
-                fs::rename(NEXT_CACHE, CACHE)
+                drop(file);
+                fs::rename(pending, filesystem::path(CACHE)?)
             })();
         }
     }
 
     fn local_image(&mut self) -> Result<Vec<u8>, Status> {
-        let directory = format!("{}{PLAYLIST_DIRECTORY}", mintley::os::filesystem::ROOT);
+        let directory = filesystem::path(PLAYLIST_DIRECTORY).map_err(|_| Status::Empty)?;
         let _ = fs::create_dir_all(&directory);
         let mut files: Vec<PathBuf> = fs::read_dir(directory)
             .map_err(|_| Status::Empty)?

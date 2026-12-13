@@ -106,6 +106,7 @@ if [[ ${1:-} == --board ]]; then
     espflash save-image --chip esp32s3 --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
         --partition-table "$here/partitions.trmnl-x.csv" "$build/mintley-esp32s3" "$out/mintley-app.bin"
     cp -- "$build/mintley-esp32s3" "$out/mintley.elf"
+    cp -- "$build/partition-table.bin" "$out/partition-table.bin"
     gzip -n -9 -c -- "$out/mintley-app.bin" > "$out/mintley-app.bin.gz"
     exit 0
 fi

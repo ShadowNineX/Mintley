@@ -81,6 +81,56 @@ fn crossing_channels_with_motion_still_produces_a_swipe() {
 }
 
 #[test]
+fn navigation_decodes_every_swipe_span_without_a_stray_tap() {
+    use Gesture::*;
+    // Both directions in every single zone, both adjacent pairs and the
+    // full strip. Run either side of the 250 ms flick boundary.
+    for (start, end, slow, fast) in [
+        (100, 550, SwipeRight, FlickRight),
+        (550, 100, SwipeLeft, FlickLeft),
+        (780, 1250, SwipeRight, FlickRight),
+        (1250, 780, SwipeLeft, FlickLeft),
+        (1490, 1980, SwipeRight, FlickRight),
+        (1980, 1490, SwipeLeft, FlickLeft),
+        (300, 1024, SwipeRightTwoZones, SwipeRightTwoZones),
+        (1024, 300, SwipeLeftTwoZones, SwipeLeftTwoZones),
+        (1024, 1710, SwipeRightTwoZones, SwipeRightTwoZones),
+        (1710, 1024, SwipeLeftTwoZones, SwipeLeftTwoZones),
+        (300, 1710, SwipeRightThreeZones, SwipeRightThreeZones),
+        (1710, 300, SwipeLeftThreeZones, SwipeLeftThreeZones),
+    ] {
+        for (duration, expected) in [(249, fast), (250, slow)] {
+            let mut input = TouchStream::default();
+            for (ms, position) in [(0, start), (80, (start + end) / 2), (160, end)] {
+                let mask = 1 << (u32::from(position) * 3 / SLIDER_WIDTH);
+                assert_eq!(input.sample(ms, Some(sample(mask, position))), [None; 2]);
+                assert_eq!(input.take_step(true), None);
+            }
+            assert_eq!(
+                input.sample(duration, Some(sample(0, 0))),
+                [None, Some(expected)]
+            );
+            assert_eq!(input.take_step(true), None);
+            assert_eq!(input.sample(900, None), [None; 2]);
+        }
+    }
+}
+
+#[test]
+fn ignored_keyboard_taps_cannot_leak_into_a_later_menu() {
+    let mut input = TouchStream::default();
+    for ms in [0, 95, 190] {
+        input.sample(ms, Some(sample(2, 1024)));
+        assert_eq!(input.sample(ms + 45, Some(sample(0, 0))), [None; 2]);
+        assert_eq!(
+            input.take_step(true),
+            Some(Gesture::Tap(crate::os::touch::Zone::Center))
+        );
+    }
+    assert_eq!(input.sample(700, None), [None; 2]);
+}
+
+#[test]
 fn wake_mask_ignores_proximity_and_power_bits() {
     for mask in 0..=7 {
         assert_eq!(touch_mask(sample(mask, 300)[1] | 0xd5), mask);

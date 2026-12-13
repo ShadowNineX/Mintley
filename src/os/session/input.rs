@@ -21,12 +21,23 @@ pub enum Effect {
     Run(UserAppId),
     Close,
     Remove(UserAppId),
+    EnterFlashMode,
 }
 
 impl Session {
     pub fn gesture(&mut self, gesture: Gesture) -> Effect {
         if self.asleep {
             return Effect::Device(Event::Touch(gesture));
+        }
+        // A tap while exploring the strip must never type or submit a key.
+        // A hold fires once. Cancel uses the same deliberate selection.
+        if self.typing() {
+            match gesture {
+                Gesture::Hold(Zone::Left) => return self.input(Input::Delete),
+                Gesture::Hold(Zone::Center) => return self.input(Input::Select),
+                Gesture::Hold(Zone::Right) | Gesture::Chord(_, _) => return Effect::None,
+                _ => {}
+            }
         }
         if self.layer == Layer::Foreground {
             match self.scene {
@@ -49,6 +60,9 @@ impl Session {
     }
 
     pub fn input(&mut self, input: Input) -> Effect {
+        if self.typing() && input == Input::Touch(Zone::Center) {
+            return Effect::None;
+        }
         if self.asleep {
             return match input {
                 Input::Touch(zone) => Effect::Device(Event::Touch(Gesture::Tap(zone))),
@@ -59,6 +73,16 @@ impl Session {
         }
         match self.layer {
             Layer::Settings => return self.settings_input(input),
+            Layer::ConfirmFlash => {
+                if input.goes_back() {
+                    self.layer = Layer::Settings;
+                } else if input.activates() && self.presented == Some((self.scene, self.layer)) {
+                    self.layer = Layer::Settings;
+                    return Effect::EnterFlashMode;
+                }
+                return Effect::None;
+            }
+            Layer::FlashMode => return Effect::None,
             Layer::TrmnlSettings => return self.preferences_input(input),
             Layer::Foreground => {}
         }
@@ -88,7 +112,10 @@ impl Session {
                 Effect::Close
             }
             Scene::Remove(id)
-                if input.activates() && self.launcher.contains(id) && self.launcher.can_open() =>
+                if input.activates()
+                    && self.presented == Some((self.scene, self.layer))
+                    && self.launcher.contains(id)
+                    && self.launcher.can_open() =>
             {
                 self.launcher.set_busy("Removing app…");
                 self.scene = Scene::Apps;
@@ -133,6 +160,7 @@ impl Session {
             Input::Vertical(delta) => self.launcher.move_row(delta),
             Input::Delete if self.launcher.can_open() => {
                 if let AppId::User(id) = self.launcher.focused_app() {
+                    self.presented = None;
                     self.scene = Scene::Remove(id);
                 }
             }
@@ -177,6 +205,7 @@ impl Session {
         self.dirty = true;
         match self.settings.input(input) {
             SettingsNav::Back => self.layer = Layer::Foreground,
+            SettingsNav::ConfirmFlash => self.layer = Layer::ConfirmFlash,
             SettingsNav::Open(AppId::Trmnl) => {
                 self.layer = Layer::TrmnlSettings;
                 return Effect::Trmnl(self.trmnl.open_settings());

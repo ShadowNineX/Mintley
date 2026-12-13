@@ -1,3 +1,5 @@
+mod commands;
+pub(in crate::os) use commands::{CLEAR_SCREEN, enable_local_http, names, take_apps_changed};
 mod vfs;
 
 use std::{
@@ -12,13 +14,10 @@ use std::{
 
 use esp_idf_sys as sys;
 
-pub(crate) type Apps = fn(&Session, &[&CStr], &mut dyn Write) -> c_int;
-
 pub(crate) struct Session {
     state: MaybeUninit<sys::sh_state>,
     initialized: bool,
     cwd: vfs::Path,
-    apps: Option<Apps>,
 }
 
 // BreezyBox has shared pipeline state and its port callbacks lack a context
@@ -85,7 +84,6 @@ impl Session {
                 state: MaybeUninit::zeroed(),
                 initialized: false,
                 cwd: vfs::Path::home(),
-                apps: None,
             });
             Some(Box::from_raw(session))
         }
@@ -98,7 +96,7 @@ impl Session {
             .map(PathBuf::from)
     }
 
-    pub(crate) fn run(&mut self, line: &CStr, output: &mut impl Write, apps: Apps) -> c_int {
+    pub(crate) fn run(&mut self, line: &CStr, output: &mut impl Write) -> c_int {
         let session = ptr::from_mut(self);
         if ACTIVE
             .compare_exchange(
@@ -118,7 +116,7 @@ impl Session {
             failed: false,
         };
         // BreezyBox and its callbacks use the active session only during this call.
-        let status = unsafe { run_console(session, line.as_ptr(), apps, &mut output) };
+        let status = unsafe { run_console(session, line.as_ptr(), &mut output) };
         ACTIVE.store(ptr::null_mut(), Ordering::Release);
         status
     }
@@ -135,7 +133,6 @@ impl Drop for Session {
 unsafe fn run_console(
     session: *mut Session,
     line: *const c_char,
-    apps: Apps,
     output: &mut Output<'_>,
 ) -> c_int {
     let input = unsafe { sys::funopen(ptr::null(), Some(empty_input), None, None, None) };
@@ -158,7 +155,7 @@ unsafe fn run_console(
 
     let mut buffer = [0; 512];
     let libc = unsafe { sys::__getreent() };
-    // Newlib stores these streams per FreeRTOS task. The SSH task changes
+    // Newlib stores these streams per FreeRTOS task. Each shell task changes
     // only its own streams, allowing UART and timer output to continue.
     unsafe {
         sys::setvbuf(
@@ -169,7 +166,6 @@ unsafe fn run_console(
         );
         let original = ((*libc)._stdin, (*libc)._stdout, (*libc)._stderr);
         ((*libc)._stdin, (*libc)._stdout, (*libc)._stderr) = (input, console, console);
-        (*session).apps = Some(apps);
         let state = ptr::addr_of_mut!((*session).state).cast::<sys::sh_state>();
         if !(*session).initialized {
             sys::sh_state_init(state);
@@ -178,7 +174,6 @@ unsafe fn run_console(
 
         let status = sys::sh_run_string(state, line);
         (*state).exiting = 0;
-        (*session).apps = None;
         ((*libc)._stdin, (*libc)._stdout, (*libc)._stderr) = original;
         sys::fclose(input);
         if sys::fclose(console) != 0 || output.failed {
@@ -285,97 +280,18 @@ unsafe extern "C" fn sh_port_run_external(
     if argc <= 0 {
         return 127;
     }
+    let session = ACTIVE.load(Ordering::Acquire);
+    if session.is_null() {
+        return 1;
+    }
+    // BreezyBox owns argv and its strings for this synchronous call.
     let entries = unsafe { slice::from_raw_parts(argv, argc as usize) };
-    let command = unsafe { CStr::from_ptr(entries[0]) };
-    unsafe { *found = 1 };
-    let raw = command.to_bytes();
-    let name = raw.strip_prefix(b"/bin/").unwrap_or(raw);
-    let handler: unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int = match name {
-        b"echo" | b"pwd" | b"cd" => {
-            let session = ACTIVE.load(Ordering::Acquire);
-            if session.is_null() {
-                return 1;
-            }
-            let mut args = entries.to_vec();
-            args[0] = unsafe { args[0].add(raw.len() - name.len()) };
-            args.push(ptr::null_mut());
-            let mut status = 0;
-            unsafe {
-                sys::sh_run_builtin(
-                    (*session).state.as_mut_ptr(),
-                    argc,
-                    args.as_mut_ptr(),
-                    &mut status,
-                )
-            };
-            return status;
+    let stdout = unsafe { (*sys::__getreent())._stdout };
+    match unsafe { commands::dispatch(session, entries, &mut FileOutput(stdout)) } {
+        Some(status) => {
+            unsafe { *found = 1 };
+            status
         }
-        b"cat" => sys::cmd_cat,
-        b"cp" => sys::cmd_cp,
-        b"head" => sys::cmd_head,
-        b"ls" => sys::cmd_ls,
-        b"mkdir" => sys::cmd_mkdir,
-        b"mv" => sys::cmd_mv,
-        b"printf" => sys::cmd_printf,
-        b"rm" => sys::cmd_rm,
-        b"tail" => sys::cmd_tail,
-        b"wc" => sys::cmd_wc,
-        b"help" => {
-            unsafe {
-                sys::puts(
-                    c"apps cat cd cp echo head help ls mkdir mv printf pwd rm tail wc".as_ptr(),
-                )
-            };
-            return 0;
-        }
-        b"apps" => {
-            let Some(session) = (unsafe { ACTIVE.load(Ordering::Acquire).as_ref() }) else {
-                unsafe { *found = 0 };
-                return 127;
-            };
-            let Some(apps) = session.apps else {
-                unsafe { *found = 0 };
-                return 127;
-            };
-            let mut args = Vec::new();
-            if args.try_reserve_exact(entries.len() - 1).is_err() {
-                return 1;
-            }
-            args.extend(
-                entries[1..]
-                    .iter()
-                    .map(|arg| unsafe { CStr::from_ptr(*arg) }),
-            );
-            let stdout = unsafe { (*sys::__getreent())._stdout };
-            return apps(session, &args, &mut FileOutput(stdout));
-        }
-        _ if !raw.starts_with(b"/bin/") => {
-            // Only an installed Wasm package can be executed. Never pass an
-            // uploaded file or its contents back into the shell parser.
-            let id = raw.strip_prefix(b"/usr/bin/").unwrap_or(raw);
-            let installed = std::str::from_utf8(id)
-                .ok()
-                .and_then(mintley::os::apps::UserAppId::parse)
-                .is_some_and(|id| crate::os::app_runtime::store::launcher(id).is_file());
-            if !installed {
-                unsafe { *found = 0 };
-                return 127;
-            }
-            let Some(session) = (unsafe { ACTIVE.load(Ordering::Acquire).as_ref() }) else {
-                return 1;
-            };
-            let Some(apps) = session.apps else { return 1 };
-            if argc != 1 {
-                return 2;
-            }
-            let id = unsafe { CStr::from_ptr(entries[0].add(raw.len() - id.len())) };
-            let stdout = unsafe { (*sys::__getreent())._stdout };
-            return apps(session, &[c"run", id], &mut FileOutput(stdout));
-        }
-        _ => {
-            unsafe { *found = 0 };
-            return 127;
-        }
-    };
-    unsafe { handler(argc, argv) }
+        None => 127,
+    }
 }

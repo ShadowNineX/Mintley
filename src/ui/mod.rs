@@ -71,6 +71,7 @@ pub struct AppsView<'a> {
 }
 
 pub enum Screen<'a> {
+    Flash,
     Home(HomeView<'a>),
     Timer(View),
     Settings(SettingsView),
@@ -87,7 +88,19 @@ pub struct Panel {
 impl Panel {
     /// Create the panel on the thread that will render it.
     pub fn new(clock: impl Fn() -> Duration + 'static) -> Result<Self, PlatformError> {
-        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        Self::with_buffer(clock, RepaintBufferType::NewBuffer)
+    }
+
+    /// The physical driver retains its four-bit source through every update.
+    pub fn retained(clock: impl Fn() -> Duration + 'static) -> Result<Self, PlatformError> {
+        Self::with_buffer(clock, RepaintBufferType::ReusedBuffer)
+    }
+
+    fn with_buffer(
+        clock: impl Fn() -> Duration + 'static,
+        buffer: RepaintBufferType,
+    ) -> Result<Self, PlatformError> {
+        let window = MinimalSoftwareWindow::new(buffer);
         set_platform(Box::new(PanelPlatform {
             window: window.clone(),
             clock: Box::new(clock),
@@ -134,6 +147,10 @@ impl Panel {
     {
         let frame = driver.target();
         let rendered = match screen {
+            Some(Screen::Flash) => {
+                self.component.set_surface(Surface::Flash);
+                self.draw(frame)?
+            }
             Some(Screen::Home(view)) => self.render_home(frame, view)?,
             Some(Screen::Timer(view)) => self.render(frame, view)?,
             Some(Screen::Settings(view)) => self.render_settings(frame, view)?,

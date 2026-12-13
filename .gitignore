@@ -1,5 +1,8 @@
 /target/
 /.mintley/
+/.codex-attachments/
+/recovery/
+*.dpapi
 /src/firmware/.embuild/
 /src/firmware/target/
 /firmware/.vscode/settings.json

@@ -2,7 +2,7 @@
 
 Mintley has two ESP32-S3 builds. The simulator expects a host for input, time and presentation. The board build runs [the OS session, input loop and renderer](../src/os/esp/board.rs) on the S3 itself. It can start without USB, Wi-Fi or a server.
 
-**The board image is experimental. No physical unit has been flashed or validated with this build.** A successful build establishes that the drivers link together. An isolated emulator boot of the board image reached ESP-IDF, initialized PSRAM and entered the application. The emulator lacks the physical touch controller and panel.
+**Experimental, running on one physical TRMNL X Gen 1 Developer Edition.** This unit shipped with stock 1.8.21 (`43ee9a2`). Diagnostics showed 5 GHz and a 914-second refresh interval, but reported the panel as unknown. The ROM and boot log confirmed an ESP32-S3, 16 MiB flash and 8 MiB PSRAM. Mintley booted, mounted its files, initialized the IQS323 and FastEPD, and responded to rapid touchbar taps and the USB shell. That establishes basic operation on this unit. The exact panel revision, both bands under Mintley, radio current, repeated sleep cycles and stock-equivalent battery life remain unverified.
 
 ## Build without touching the device
 
@@ -13,9 +13,9 @@ bash firmware/build.sh --board
 gzip -t target/trmnl-x/mintley-app.bin.gz
 ```
 
-The script verifies the [pinned stock source and FastEPD](../firmware/STOCK-DRIVERS.md), generates target bindings with `esp-idf-sys`, and runs `espflash save-image` offline. It produces `mintley.elf`, the application image `mintley-app.bin`, and a compressed copy for distribution in `target/trmnl-x/`. The board executes the uncompressed binary. The gzip file is a download artifact. There is no OTA installer in this build.
+The script verifies the [pinned stock source and FastEPD](../firmware/STOCK-DRIVERS.md), generates target bindings with `esp-idf-sys`, and runs `espflash save-image` offline. It produces `mintley.elf`, `partition-table.bin`, the application image `mintley-app.bin`, and a compressed copy for distribution in `target/trmnl-x/`. The board executes the uncompressed binary. The gzip file is a download artifact. There is no OTA installer in this build.
 
-The [development partition table](../firmware/partitions.trmnl-x.csv) assumes 16 MiB flash, a 6 MiB factory slot at `0x10000` and 9 MiB of wear-leveled FAT at `0x610000`. The app checks the FAT partition geometry before starting its storage services. It only permits automatic formatting on an erased partition. The board artifact lacks a bootloader and partition table. The board uses safe 512-byte wear-leveling sectors so compressed modules and launchers can occupy less space. This trades more flash operations for less slack and smaller FAT buffers. The simulator retains its 4096-byte volume format. **Neither the board app nor the merged simulator image is a stock upgrade or a recovery image.**
+The [development partition table](../firmware/partitions.trmnl-x.csv) assumes 16 MiB flash, a 6 MiB factory slot at `0x10000` and 9 MiB of wear-leveled FAT at `0x610000`. The app checks the FAT partition geometry before starting its storage services. It only permits automatic formatting on an erased partition. The board build deliberately omits the bootloader. The original bootloader below `0x8000` remains in place. The board uses safe 512-byte wear-leveling sectors so compressed modules and launchers can occupy less space. This trades more flash operations for less slack and smaller FAT buffers. The simulator retains its 4096-byte volume format. **Neither the board app nor the merged simulator image is a stock upgrade or a recovery image.**
 
 ## Operation
 
@@ -23,16 +23,54 @@ The [development partition table](../firmware/partitions.trmnl-x.csv) assumes 16
 - [Touch and battery](touch-hardware.md) share I²C. The IQS323 provides a one-dimensional slider plus channel states. The fuel gauge is read without changing its calibration. Missing readings stay unknown.
 - [Wi-Fi](modem.md) uses the ESP32-C5 over UART0 for 5 GHz and the ESP32-S3 for 2.4 GHz. The C5 path supports outbound requests. Use the S3 network for incoming SSH. Rejoin Wi-Fi after a cold boot.
 - The [USB Serial/JTAG console](../src/os/esp/board/setup.rs) is optional. A line containing `@<Unix milliseconds> <signed UTC offset in minutes>` sets system time. Only the offset is stored in NVS. A cold start without valid time shows an unset clock. Set time before checking TLS, scheduled updates or timer persistence across power loss. There is no automatic timezone adjustment.
-- After 30 seconds idle, [the scheduler](../src/os/power.rs) requests light sleep until touch, the next minute, or an earlier timer refresh. It waits for the bar to be released and for SSH to stop. The panel powers down, the sensor switches to event mode, and the radio service prepares for sleep. Wake restores scanning and requests reconnection of a previously selected Wi-Fi link. A wake touch is consumed until release. This retains RAM and uses periodic timer wakes. Stock deep sleep, wake-stub behavior and battery life remain unverified.
+- After 30 seconds idle, [the scheduler](../src/os/power.rs) requests light sleep until touch, the next minute, or an earlier timer refresh. It waits for the bar to be released and for SSH and the USB shell to stop. While the S3 detects USB host frames, the board defers automatic light sleep. This avoids [Windows losing USB Serial/JTAG after light sleep](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html). A power-only charger does not count as a host. Explicit sleep remains separate. The panel powers down, the sensor switches to event mode, and the radio service prepares for sleep. Wake restores scanning and requests reconnection of a previously selected Wi-Fi link. A wake touch is consumed until release. This retains RAM and uses periodic timer wakes. Stock deep sleep, wake-stub behavior and battery life remain unverified.
+
+## Windows USB shell
+
+Boot Mintley with a USB data cable. Run this from the repository root in PowerShell, replacing COM3 if Windows assigned a different port.
+
+```powershell
+$python = ".\target\esp-tools\windows\Scripts\python.exe"
+& $python -B firmware/tools/usb_shell.py --port COM3
+```
+
+If the local tools were removed, rebuild the environment once with `py -3 -m venv .\target\esp-tools\windows` and `& $python -m pip install esptool==5.7.0`. The latter also installs pySerial.
+
+The client opens the S3 USB Serial/JTAG interface at 115200 baud, 8N1 with reset lines deasserted, and sends `~shell` followed by Enter. UART0 belongs to the C5. This is a **trusted local admin console** without an SSH login. Keep physical access private. At `mintley>`, try `pwd`, `ls /` or `apps list`. The [shell](filesystem.md) accepts 255 bytes per command and up to 16 KiB of output. It closes after 120 seconds without input. Enter `~shell` again to reconnect. Use `exit` then Ctrl+] to release the port.
+
+Only one client can open COM3. Close other monitors on access errors. If the device is awake but writes time out, unplug the PC end of the data cable for five seconds and reconnect it. The shell is unavailable while the ROM loader is running.
+
+## Updating Mintley or restoring stock
+
+The first installation on this X replaced both stock OTA slots and stock files. Its complete original 16 MiB image was verified against the device and saved **before** installation. [The backup tool](../firmware/tools/stock_backup.py) binds the image to the chip, verifies its SHA-256 and encrypts it with Windows DPAPI for the current Windows user. Keep the private `recovery/trmnl-x-*.dpapi` file and a separate protected copy. Keep access to that Windows profile. The file is ignored by Git and lives outside `target`. Running the backup tool on Mintley cannot recreate the original stock contents.
+
+1. At the shell, enter `reboot bootloader` and release the port with Ctrl+]. Alternatively, choose **Settings → System → Enter flash mode → Restart**, or send `~flash-mode` at the raw console after exiting the shell. If the ROM does not respond, use the [X dock gesture](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode) with USB connected. Hover the flat side toward the back from bottom left to center over 2–3 seconds, then reseat it on the pins.
+2. Run the desired dry run below. The [tool](../firmware/tools/device_flash.py) checks the MCU, flash size, protection state, backup identity and original bootloader. When more than one backup exists, specify the matching file with `--backup`. The dry run connects to the ROM and loads a RAM stub without writing flash.
+3. For an update, use the second line only after the first succeeds. Keep the cable connected until readback verifies and the X restarts. The e-paper instructions stay static while the ROM owns the device. Live transfer progress appears in the PC terminal.
+
+```powershell
+& $python -B firmware/tools/device_flash.py update --port COM3 --usb-reset
+& $python -B firmware/tools/device_flash.py update --port COM3 --usb-reset --apply
+```
+
+An update checks the installed partition table and writes only the application at `0x10000`. It preserves settings and the 9 MiB filesystem. If power fails during a write, re-enter the ROM and repeat the verified update. The layout has a single app slot.
+
+For a **stock restore dry run** use the following command separately.
+
+```powershell
+& $python -B firmware/tools/device_flash.py restore --port COM3 --usb-reset
+```
+
+Append `--apply` only to deliberately replace Mintley, its settings and files with the backed-up state. Restore writes the stock data and firmware first, the table at `0x8000` last, then checks the entire 16 MiB against the original. The round trip is tested on synthetic flash. A physical rollback has not been performed. See also [TRMNL's manual recovery guide](https://help.trmnl.com/en/articles/10271569-manually-flash-firmware).
 
 ## Evidence and recovery checklist
 
 The host tests cover register decoding, gestures, the voltage curve, timer deadlines, sleep scheduling, display packing and redraw decisions. The [stock extraction tests](touch-hardware.md) compare register settings and waveform endpoints with the pinned sources. The emulator tests exercise ESP-IDF, the app runtime, persisted settings and virtual radios. The emulator has no physical panel, touch controller, gauge or C5.
 
-Before authorizing any write to a particular unit:
+For a new unit, before the first installation:
 
 1. Record the exact PCB, display part, power requirements, S3 flash and PSRAM sizes, C5 firmware and stock partition layout. Check them against the [stock X configuration](https://github.com/usetrmnl/trmnl-firmware/blob/v1.8.18/platformio.ini#L456-L493) and [panel details](display-hardware.md). Stop on a mismatch.
-2. Follow the X-specific [dock and boot mode guide](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode). Verify ROM loader access separately from Windows detecting a serial interface. Obtain the matching official recovery image, verify its integrity, review [stock restoration](https://help.trmnl.com/en/articles/10271569-manually-flash-firmware) and confirm backup and restore coverage for device-specific data. Keep backups private and outside the repository. Check flash protection and encryption status before planning a restore.
+2. Follow the X-specific [dock and boot mode guide](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode). Verify ROM loader access separately from Windows detecting a serial interface. Obtain the matching official recovery image, verify its integrity, review [stock restoration](https://help.trmnl.com/en/articles/10271569-manually-flash-firmware) and confirm backup and restore coverage for device-specific data. Keep a protected copy outside the repository. Check flash protection and encryption status before planning a restore.
 3. Record stock association on separate 2.4 and 5 GHz networks, plus idle and sleep current, wake behavior, battery readings and display behavior with USB disconnected. Get explicit permission for a hardware test after reviewing the restore plan and partition differences.
 
 During an authorized bring-up, check panel rails, refresh timing, missed touch events during refresh, Wi-Fi reconnection, TLS, BLE, clock retention, heap and stack headroom under load, and repeated touch and timer wakes. Compare measurements with stock before using the device unattended.

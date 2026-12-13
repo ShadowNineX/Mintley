@@ -22,6 +22,7 @@ const REMOTE_USER_TERMINATED: u8 = sys::ble_error_codes_BLE_ERR_REM_USER_CONN_TE
 const ALREADY: i32 = sys::BLE_HS_EALREADY as i32;
 const BUSY: i32 = sys::BLE_HS_EBUSY as i32;
 
+static STOPPING: AtomicBool = AtomicBool::new(true);
 static ADDRESS_TYPE: AtomicU8 = AtomicU8::new(0);
 static SYNCED: AtomicBool = AtomicBool::new(false);
 static SCAN_PENDING: AtomicBool = AtomicBool::new(false);
@@ -43,9 +44,28 @@ pub fn prepare_sleep() -> Result<(), EspError> {
             { sys::ESP_ERR_INVALID_STATE as i32 },
         >());
     }
-    EspError::convert(unsafe { sys::nimble_port_stop() })?;
-    EspError::convert(unsafe { sys::nimble_port_deinit() })?;
+    power_off()
+}
+
+/// Explicit power-off allows NimBLE's ble_hs_stop to preempt GAP activity
+/// and terminate connections. Sleep above only stops an idle host.
+pub fn power_off() -> Result<(), EspError> {
+    let invalid_state = || EspError::from_infallible::<{ sys::ESP_ERR_INVALID_STATE as i32 }>();
+    if !SYNCED.load(SeqCst) || STOPPING.swap(true, SeqCst) {
+        return Err(invalid_state());
+    }
+    // Prevent callbacks from restarting advertising while NimBLE stops.
+    if let Err(error) = EspError::convert(unsafe { sys::nimble_port_stop() }) {
+        STOPPING.store(false, SeqCst);
+        return Err(error);
+    }
     SYNCED.store(false, SeqCst);
+    EspError::convert(unsafe { sys::nimble_port_deinit() })?;
+    SCAN_PENDING.store(false, SeqCst);
+    PERIPHERAL_CONNECTED.store(false, SeqCst);
+    CONNECTING.store(false, SeqCst);
+    CANCEL_CONNECTION.store(false, SeqCst);
+    CENTRAL_HANDLE.store(NO_CONNECTION, SeqCst);
     Ok(())
 }
 
@@ -60,6 +80,7 @@ pub fn start() -> Result<(), EspError> {
             sys::nimble_port_deinit();
             return Err(EspError::from_infallible::<{ sys::ESP_FAIL as i32 }>());
         }
+        STOPPING.store(false, SeqCst);
         sys::nimble_port_freertos_init(Some(host_task));
     }
     Ok(())
@@ -94,7 +115,8 @@ unsafe extern "C" fn host_synced() {
 }
 
 fn advertise() {
-    if PERIPHERAL_CONNECTED.load(SeqCst)
+    if STOPPING.load(SeqCst)
+        || PERIPHERAL_CONNECTED.load(SeqCst)
         || CONNECTING.load(SeqCst)
         || unsafe { sys::ble_gap_adv_active() != 0 || sys::ble_gap_disc_active() != 0 }
     {
@@ -151,6 +173,9 @@ unsafe extern "C" fn peripheral_event(event: *mut sys::ble_gap_event, _: *mut c_
 }
 
 pub fn request_scan() -> i32 {
+    if STOPPING.load(SeqCst) {
+        return sys::BLE_HS_ENOTSYNCED as i32;
+    }
     SCAN_PENDING.store(true, SeqCst);
     if !SYNCED.load(SeqCst) || !SCAN_PENDING.swap(false, SeqCst) {
         return 0;
@@ -245,7 +270,7 @@ fn report_device(report: &sys::ble_gap_disc_desc) {
 }
 
 pub fn connect(mut address: [u8; 6], address_type: u8) -> i32 {
-    if !SYNCED.load(SeqCst) {
+    if STOPPING.load(SeqCst) || !SYNCED.load(SeqCst) {
         return sys::BLE_HS_ENOTSYNCED as i32;
     }
     if CENTRAL_HANDLE.load(SeqCst) != NO_CONNECTION || CONNECTING.swap(true, SeqCst) {
@@ -334,6 +359,9 @@ unsafe extern "C" fn central_event(event: *mut sys::ble_gap_event, _: *mut c_voi
 }
 
 pub fn disconnect() -> i32 {
+    if STOPPING.load(SeqCst) {
+        return sys::BLE_HS_ENOTSYNCED as i32;
+    }
     let handle = CENTRAL_HANDLE.load(SeqCst);
     if handle != NO_CONNECTION {
         return unsafe { sys::ble_gap_terminate(handle, REMOTE_USER_TERMINATED) };

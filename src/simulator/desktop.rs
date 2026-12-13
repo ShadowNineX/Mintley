@@ -7,7 +7,10 @@ use std::{
 use minifb::{ScaleMode, Window, WindowOptions};
 use mintley::drivers::display;
 use mintley::os::session::Session;
-use mintley::os::{navigation::NavigationInput, touch::Gesture};
+use mintley::os::{
+    navigation::{NavigationBurst, NavigationInput, Response},
+    touch::Gesture,
+};
 use mintley::ui::Panel;
 
 use crate::{
@@ -25,6 +28,7 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
     let mut panel = Panel::new(move || monotonic_start.elapsed())
         .map_err(|error| io::Error::other(error.to_string()))?;
     let mut session = Session::default();
+    let mut burst = NavigationBurst::default();
     let mut last_gesture = None;
     let mut title = target.title(last_gesture, session.is_asleep());
     let (width, height) = (display::WIDTH as usize, FRAME_HEIGHT as usize);
@@ -52,9 +56,18 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
         let now = now_ms()?;
         target.poll(&mut session, now, elapsed)?;
         let focused = window.is_active();
-        for gesture in touchbar.poll(&window, &keyboard, focused, elapsed.as_millis() as u64) {
+        let ms = elapsed.as_millis() as u64;
+        for gesture in touchbar.poll(
+            &window,
+            &keyboard,
+            focused,
+            ms,
+            session.navigating(),
+            session.typing(),
+        ) {
             last_gesture = Some(gesture);
             let effect = session.gesture(gesture);
+            burst.record(ms, session.navigating());
             if !target.apply(&mut session, now, effect)? {
                 break 'window;
             }
@@ -66,6 +79,7 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
                 _ => {}
             }
             let effect = session.input(input);
+            burst.record(ms, session.navigating());
             if !target.apply(&mut session, now, effect)? {
                 break 'window;
             }
@@ -77,7 +91,16 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
             title = new_title;
         }
         // Keep polling the e-paper waveform even when the OS has nothing to draw.
-        let changed = match session.next_frame(elapsed) {
+        let response = burst.response(ms, touchbar.touching(), session.typing());
+        display_driver.preview(
+            matches!(response, Response::Wait | Response::Preview) && session.navigating(),
+        );
+        let frame = if response == Response::Wait {
+            None
+        } else {
+            session.next_frame(elapsed)
+        };
+        let changed = match frame {
             Some(frame) => {
                 panel.set_status(frame.status);
                 panel.set_toast(frame.toast);

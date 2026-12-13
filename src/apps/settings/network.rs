@@ -25,6 +25,8 @@ impl Phase {
 
 #[derive(Default)]
 pub(super) struct Network {
+    pub(super) off: bool,
+    pub(super) power_notice: String,
     pub(super) entries: Vec<Item>,
     pub(super) phase: Phase,
     pub(super) detail: String,
@@ -54,7 +56,7 @@ impl Network {
     }
 
     pub(super) fn scan_allowed(&self) -> bool {
-        matches!(self.phase, Phase::Idle | Phase::Ready | Phase::Error)
+        !self.off && matches!(self.phase, Phase::Idle | Phase::Ready | Phase::Error)
     }
 
     pub(super) fn disconnect_allowed(&self) -> bool {
@@ -62,6 +64,12 @@ impl Network {
     }
 
     pub(super) fn status(&self) -> String {
+        if !self.power_notice.is_empty() {
+            return self.power_notice.clone();
+        }
+        if self.off {
+            return "Off".into();
+        }
         let status = self.phase.label();
         match (
             self.phase,

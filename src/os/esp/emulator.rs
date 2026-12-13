@@ -9,14 +9,14 @@ use mintley::os::{
     touch::Gesture,
     wire::{self, Report},
 };
-use services::{radio, ssh};
+use services::{radio, reboot, shell, ssh};
 
 pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     let console = uart::Console::open()?;
     let clock = clock::Clock::start(&console)?;
     let mut device = Device::boot(storage::FlashStorage::open()?)?;
-    let mut radio = radio::Radio::open();
     let mut apps = app_runtime::AppHost::open(bundled_apps);
+    let mut radio = radio::Radio::open();
     let mut trmnl = trmnl::App::start();
     let mut input = input::Input::new();
     let mut monitor = ServiceMonitor::default();
@@ -25,7 +25,10 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     apps.report_status();
 
     loop {
-        if ssh::take_apps_changed() {
+        if reboot::pending().is_some() && !ssh::active() {
+            unsafe { esp_idf_sys::esp_restart() }
+        }
+        if shell::take_apps_changed() {
             apps.report_status();
         }
         let byte = console.poll()?;
