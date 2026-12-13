@@ -18,4 +18,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # branch. Give the compiler and bindgen the same IDF equivalents.
     target_compile_definitions(${COMPONENT_LIB} PUBLIC
         pinMode=bbepPinMode digitalWrite=gpio_set_level)
+    # This version sets only the original fields of IDF's I2C device
+    # configuration. Keep newer optional flags and timing fields at zero.
+    target_compile_options(${COMPONENT_LIB} PRIVATE -ftrivial-auto-var-init=zero)
 endif()

@@ -1,17 +1,17 @@
 [workspace]
 members = [
-    "apps/clock",
-    "apps/settings",
-    "apps/trmnl",
-    "drivers",
-    "os/core",
-    "os/session",
-    "os/ui",
-    "sdk/abi",
-    "sdk/rust",
-    "simulator",
+    "src/apps/clock",
+    "src/apps/settings",
+    "src/apps/trmnl",
+    "src/drivers",
+    "src/os/core",
+    "src/os/session",
+    "src/ui",
+    "src/sdk/abi",
+    "src/sdk/rust",
+    "src/simulator",
 ]
-exclude = ["apps/trmnl/esp", "drivers/esp", "firmware", "os/esp"]
+exclude = ["src/apps/trmnl/esp", "src/drivers/esp", "src/firmware", "src/os/esp"]
 resolver = "3"
 
 [workspace.package]

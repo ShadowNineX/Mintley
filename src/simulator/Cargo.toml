@@ -1,0 +1,19 @@
+[package]
+name = "mintley-sim"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.95"
+
+[[bin]]
+name = "mintley"
+path = "src/main.rs"
+
+[dependencies]
+embedded-graphics.workspace = true
+minifb = "0.29.0"
+mintley-core = { path = "../os/core" }
+mintley-drivers = { path = "../drivers" }
+mintley-session = { path = "../os/session" }
+mintley-settings = { path = "../apps/settings" }
+mintley-trmnl = { path = "../apps/trmnl", features = ["presentation"] }
+mintley-ui = { path = "../ui" }

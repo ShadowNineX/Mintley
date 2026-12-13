@@ -123,20 +123,22 @@ With Bumble 0.0.236 available to Python, run `python3 firmware/tests/smoke-radio
 
 | Location | Responsibility |
 | --- | --- |
-| [`drivers/`](drivers) | IQS323 register decoding, display interface and refresh policy, plus ESP drivers under `drivers/esp` |
-| [`os/`](os) | Portable timer, gesture and keyboard state in `os/core`, navigation and foreground state in `os/session`, the Slint compositor in `os/ui`, and app management, networking, SSH, and shell services in `os/esp` |
-| [`apps/`](apps) | Clock, Settings and TRMNL, including the TRMNL ESP service and its stored preferences |
-| [`sdk/`](sdk) | Public Rust SDK and shared Wasm ABI |
-| [`firmware/`](firmware) | ESP32-S3 boot entry point, ESP-IDF configuration and binding inputs, build tools, and emulator smoke tests |
-| [`simulator/`](simulator) | Desktop window, emulated peripherals, host input, and ESP32-S3 emulator transport |
+| [`src/drivers/`](src/drivers) | IQS323 register decoding, display interface and refresh policy, plus ESP drivers under `src/drivers/esp` |
+| [`src/os/`](src/os) | Portable timer, gesture and keyboard state in `src/os/core`, navigation and foreground state in `src/os/session`, and app management, networking, SSH, and shell services in `src/os/esp` |
+| [`src/apps/`](src/apps) | Clock, Settings and TRMNL, including the TRMNL ESP service and its stored preferences |
+| [`src/sdk/`](src/sdk) | Public Rust SDK and shared Wasm ABI |
+| [`src/ui/`](src/ui) | Slint views, fonts and the shared Rust compositor |
+| [`src/firmware/`](src/firmware) | ESP32-S3 boot entry point and Cargo configuration |
+| [`firmware/`](firmware) | ESP-IDF configuration and binding inputs, build tools, and emulator smoke tests |
+| [`src/simulator/`](src/simulator) | Desktop window, emulated peripherals, host input, and ESP32-S3 emulator transport |
 
-See [the OS development guide](docs/development.md) for the event flow, app boundaries and focused tests. Edit `os/ui/ui/focus-panel.slint` to change layout, typography, and panel controls. Slint renders the preview line by line at native panel resolution. Embedded distribution has its own licensing options. [Slint](https://slint.dev/) · [Embedded licensing options](https://slint.dev/pricing)
+See [the OS development guide](docs/development.md) for the event flow, app boundaries and focused tests. Edit `src/ui/focus-panel.slint` to change layout, typography, and panel controls. Slint renders the preview line by line at native panel resolution. Embedded distribution has its own licensing options. [Slint](https://slint.dev/) · [Embedded licensing options](https://slint.dev/pricing)
 
 ### Rust and upstream bindings
 
-The entry point in `firmware/src/main.rs` links ESP-IDF and starts Mintley's OS. The build downloads wolfSSH, wolfCrypt, BreezyBox, and WAMR by pinned commit, verifies the archive checksums, and compiles the upstream sources from the ignored `target/esp-tools` cache. Build settings, pins, and binding inputs live in `firmware/dependencies`.
+The entry point in `src/firmware/src/main.rs` links ESP-IDF and starts Mintley's OS. The build downloads wolfSSH, wolfCrypt, BreezyBox, and WAMR by pinned commit, verifies the archive checksums, and compiles the upstream sources from the ignored `target/esp-tools` cache. Build settings, pins, and binding inputs live in `firmware/dependencies`.
 
-`esp-idf-sys` runs bindgen during the Xtensa build. Wi-Fi and NimBLE use its existing ESP-IDF bindings. The other libraries register their directories and public headers explicitly through `extra_components` in the firmware `Cargo.toml`. Bindgen generates target-specific Rust declarations for the libraries, and the Rust modules handle resource ownership, callbacks, and errors at that boundary. Use `bash firmware/build.sh` to fetch the pinned sources, generate bindings, and build the image together. [ESP-IDF build options](https://github.com/esp-rs/esp-idf-sys/blob/master/BUILD-OPTIONS.md#extra-components) · [Bindgen guide](https://rust-lang.github.io/rust-bindgen/introduction.html)
+`esp-idf-sys` runs bindgen during the Xtensa build. Wi-Fi and NimBLE use its existing ESP-IDF bindings. The other libraries register their directories and public headers explicitly through `extra_components` in `src/os/esp/Cargo.toml`. Bindgen generates target-specific Rust declarations for the libraries, and the Rust modules handle resource ownership, callbacks, and errors at that boundary. Use `bash firmware/build.sh` to fetch the pinned sources, generate bindings, and build the image together. [ESP-IDF build options](https://github.com/esp-rs/esp-idf-sys/blob/master/BUILD-OPTIONS.md#extra-components) · [Bindgen guide](https://rust-lang.github.io/rust-bindgen/introduction.html)
 
 - `dependencies/wamr` uses WAMR's upstream ESP-IDF recipe and configures the interpreter and bounded allocator.
 - `dependencies/breezybox` selects BreezyBox's parser and file commands. It uses the upstream headers and scopes filesystem symbol remapping to those sources. The shell session and filesystem callbacks live in Rust.

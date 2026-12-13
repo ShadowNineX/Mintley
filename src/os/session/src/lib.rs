@@ -1,0 +1,189 @@
+//! Mintley's interactive OS session. Inputs come from the touchbar or keys,
+//! reports come from services, and only the active view produces frames.
+//! Window handles, UART and wall clocks belong to the platform adapter.
+
+mod frame;
+mod input;
+mod launcher;
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use mintley_core::{
+    app_ui::{Page, Toast},
+    apps::{self, AppId, UserAppId},
+    status::DeviceStatus,
+    timer::View,
+};
+use mintley_settings::Settings;
+use mintley_trmnl::presentation::Trmnl;
+
+pub use frame::Frame;
+pub use input::Effect;
+use launcher::Launcher;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Origin {
+    Home,
+    Apps,
+}
+
+impl Origin {
+    fn scene(self) -> Scene {
+        match self {
+            Self::Home => Scene::Home,
+            Self::Apps => Scene::Apps,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Apps => "Apps",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Scene {
+    #[default]
+    Home,
+    Apps,
+    Timer(Origin),
+    Player(Origin),
+    Guest(UserAppId),
+    Remove(UserAppId),
+}
+
+/// Settings can cover an existing app without losing its page or focus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Layer {
+    #[default]
+    Foreground,
+    Settings,
+    TrmnlSettings,
+}
+
+#[derive(Default)]
+pub struct Session {
+    scene: Scene,
+    layer: Layer,
+    launcher: Launcher,
+    settings: Settings,
+    trmnl: Trmnl,
+    guest: Option<Box<Page>>,
+    timer: View,
+    status: DeviceStatus,
+    toast: Option<(Box<Toast>, Duration)>,
+    asleep: bool,
+    dirty: bool,
+    presented: Option<(Scene, Layer)>,
+}
+
+impl Session {
+    pub fn typing(&self) -> bool {
+        self.layer == Layer::Settings && self.settings.typing()
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.asleep
+    }
+
+    pub fn set_asleep(&mut self, asleep: bool) {
+        self.asleep = asleep;
+    }
+
+    pub fn set_available(&mut self, available: bool) {
+        if self.settings.set_available(available) {
+            self.dirty |= self.shows_radio()
+                || (self.layer == Layer::Foreground && self.scene == Scene::Apps);
+        }
+    }
+
+    fn needs_firmware(&self) -> bool {
+        !self.settings.available()
+            && match self.scene {
+                Scene::Home => self.launcher.home_action() == launcher::Action::Open(AppId::Trmnl),
+                Scene::Apps => self.launcher.focused_app() == AppId::Trmnl,
+                _ => false,
+            }
+    }
+
+    pub fn status(&mut self, status: DeviceStatus) {
+        if self.status != status {
+            self.status = status;
+            self.dirty |= !(self.layer == Layer::Foreground
+                && matches!(self.scene, Scene::Player(_))
+                && self.trmnl.fullscreen());
+        }
+    }
+
+    pub fn timer(&mut self, view: View) {
+        if self.timer != view {
+            self.timer = view;
+            self.dirty |= self.layer == Layer::Foreground
+                && matches!(self.scene, Scene::Home | Scene::Timer(_));
+        }
+    }
+
+    fn shows_radio(&self) -> bool {
+        self.layer == Layer::Settings
+            || (self.layer == Layer::Foreground && self.scene == Scene::Home)
+    }
+
+    pub fn radio(&mut self, report: mintley_settings::Report) {
+        if self.settings.update(report) {
+            self.dirty |= self.shows_radio();
+        }
+    }
+
+    pub fn trmnl_frame(&mut self, frame: mintley_trmnl::Frame) {
+        self.trmnl.set_frame(frame);
+        self.dirty |= self.layer == Layer::Foreground && matches!(self.scene, Scene::Player(_));
+    }
+
+    pub fn trmnl(&mut self, report: mintley_trmnl::wire::Report) {
+        if self.trmnl.update(report) {
+            self.dirty |= self.layer == Layer::TrmnlSettings
+                || (self.layer == Layer::Foreground && matches!(self.scene, Scene::Player(_)));
+        }
+    }
+
+    pub fn page(&mut self, page: Box<Page>) {
+        if matches!(self.scene, Scene::Guest(_)) && self.guest.as_ref() != Some(&page) {
+            self.guest = Some(page);
+            self.dirty |= self.layer == Layer::Foreground;
+        }
+    }
+
+    pub fn toast(&mut self, toast: Box<Toast>, now: Duration) {
+        self.toast = Some((toast, now + Duration::from_secs(4)));
+        self.dirty = true;
+    }
+
+    pub fn app(&mut self, report: apps::Report) {
+        use apps::Report;
+        if !self.launcher.update(report) {
+            return;
+        }
+        // A catalog can also change through SSH. Never leave a stale confirmation
+        // or a removed guest on screen once the complete catalog has arrived.
+        let leave = match self.scene {
+            Scene::Guest(id) | Scene::Remove(id) if report == Report::CatalogEnd => {
+                !self.launcher.contains(id)
+            }
+            Scene::Guest(_) => {
+                matches!(report, Report::Fault(_) | Report::Rejected(_))
+                    || (self.guest.is_none() && matches!(report, Report::Result(_)))
+            }
+            _ => false,
+        };
+        if leave {
+            self.scene = Scene::Apps;
+            self.guest = None;
+        }
+        self.dirty |=
+            self.layer == Layer::Foreground && matches!(self.scene, Scene::Home | Scene::Apps);
+    }
+}

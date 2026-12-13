@@ -23,13 +23,13 @@ fetch() {
 
 fetch usetrmnl/trmnl-firmware "$trmnl" "$cache/trmnl-$trmnl.tar.gz" \
     e235ec5637b406fdf280a08c5e991b3360d9b9254c1bd80806a105ce861e0c2f
-if [[ ! -f "$cache/trmnl-$trmnl/.extracted" ]]; then
+if [[ ! -f "$cache/trmnl-$trmnl/.extracted" || ! -f "$cache/trmnl-$trmnl/src/display.cpp" ]]; then
 tar -xzf "$cache/trmnl-$trmnl.tar.gz" --strip-components=1 --wildcards \
     -C "$cache/trmnl-$trmnl" \
     '*/LICENSE' '*/platformio.ini' '*/boards/*' '*/sdkconfigs/sdkconfig.TRMNL_X*' \
     '*/lib/IQS323/*' '*/lib/trmnl_x/*' '*/lib/BMA530_SensorAPI/*' '*/lib/BQ27427/*' \
     '*/include/config.h' '*/include/display.h' '*/include/power.h' '*/include/wifi_*.h' \
-    '*/src/power/*' '*/src/wifi_*.cpp' '*/components/esp-serial-flasher/*'
+    '*/src/display.cpp' '*/src/power/*' '*/src/wifi_*.cpp' '*/components/esp-serial-flasher/*'
 touch "$cache/trmnl-$trmnl/.extracted"
 fi
 

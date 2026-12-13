@@ -8,7 +8,7 @@ Apps submit content. Mintley's compositor owns the draw target and places the fo
 
 ## Sideloaded apps
 
-Use the `mintley-sdk` Rust crate from `sdk/rust`. Each app has a unique ID and a Wasm package up to 16 KiB with a `mintley_main() -> i32` export. The number of apps is limited by free space on the shared 1 MiB data partition. WAMR gives each invocation a fresh instance in a bounded 128 KiB arena with one 64 KiB linear-memory page and a 25,000-instruction limit. A guest trap returns the launcher to Apps with the fault message. [WAMR 2.4.6](https://github.com/bytecodealliance/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7)
+Use the `mintley-sdk` Rust crate from `src/sdk/rust`. Each app has a unique ID and a Wasm package up to 16 KiB with a `mintley_main() -> i32` export. The number of apps is limited by free space on the shared 1 MiB data partition. WAMR gives each invocation a fresh instance in a bounded 128 KiB arena with one 64 KiB linear-memory page and a 25,000-instruction limit. A guest trap returns the launcher to Apps with the fault message. [WAMR 2.4.6](https://github.com/bytecodealliance/wasm-micro-runtime/tree/0fa421193212b3fb45c7f59ec53662cc2851fcc7)
 
 ### Display and notifications
 
@@ -18,7 +18,7 @@ Use the `mintley-sdk` Rust crate from `sdk/rust`. Each app has a unique ID and a
 
 The host accepts one page and one toast per run. It validates both requests, then publishes them after the entry point returns without trapping. The public SDK handles the Wasm calls and provides typed errors.
 
-Build the [Notes example](../sdk/rust/examples/notes.rs) from the repository root in Bash or WSL.
+Build the [Notes example](../src/sdk/rust/examples/notes.rs) from the repository root in Bash or WSL.
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -33,7 +33,7 @@ The installer validates a replacement before writing it. Two CRC-checked slots p
 
 ### Clock
 
-The firmware build packages the [Clock user app](../apps/clock) and installs it on first boot. Open **Apps → Clock** on the touchbar. Uninstall it by holding right on the Clock card and confirming, or run `apps remove clock` over SSH. That choice persists across restarts.
+The firmware build packages the [Clock user app](../src/apps/clock) and installs it on first boot. Open **Apps → Clock** on the touchbar. Uninstall it by holding right on the Clock card and confirming, or run `apps remove clock` over SSH. That choice persists across restarts.
 
 Reuse the package from the firmware build with `--install-app clock=target/factory-apps/wasm32-unknown-unknown/release/clock.wasm`. Repeat `--install-app ID=FILE` for other packages.
 

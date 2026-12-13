@@ -18,9 +18,20 @@ case "${1:-}" in
         cat "$here/sdkconfig.trmnl-x" >> "$out/sdkconfig.defaults"
         export ESP_IDF_SDKCONFIG_DEFAULTS="$out/sdkconfig.defaults"
         export ESP_IDF_GLOB_MINTLEY_PARTITIONS="partitions.trmnl-x.csv"
+        # esp-idf-sys resolves environment-supplied headers from its build directory.
+        cat > "$out/panel.toml" <<EOF
+[[extra_components]]
+component_dirs = ["$here/dependencies/fastepd"]
+bindings_header = "$here/dependencies/fastepd/include/mintley_fastepd.h"
+bindings_module = "fastepd"
+EOF
+        export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE="$out/panel.toml"
         features=(--features trmnl-x)
         ;;
-    "") out="$root/target/esp32s3" ;;
+    "")
+        out="$root/target/esp32s3"
+        export ESP_IDF_SDKCONFIG_DEFAULTS="$here/sdkconfig.defaults"
+        ;;
     *) echo "Usage: bash firmware/build.sh [--board]" >&2; exit 2 ;;
 esac
 build="${CARGO_TARGET_DIR:-$out}/xtensa-esp32s3-espidf/release"
@@ -61,7 +72,7 @@ cd -- "$root"
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=4096 -C link-arg=--max-memory=65536 -C strip=symbols" \
     cargo +stable build --release --locked --target wasm32-unknown-unknown \
     --target-dir "$root/target/factory-apps" -p mintley-clock
-cd -- "$here"
+cd -- "$root/src/firmware"
 cargo "+$toolchain" build --release --locked "${features[@]}"
 
 if [[ ${1:-} == --board ]]; then

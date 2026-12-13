@@ -4,21 +4,21 @@ Start with the behavior you want to change. The desktop executable boots the ESP
 
 | Change | Start here | Focused check |
 | --- | --- | --- |
-| What a tap, key or Back does | [Session input](../os/session/src/input.rs) | `cargo test -p mintley-session` |
-| Home cards, app catalog or paging | [Launcher](../os/session/src/launcher.rs) | `cargo test -p mintley-session` |
-| What redraws and when | [Frame selection](../os/session/src/frame.rs) and [compositor](../os/ui/src/compositor.rs) | `cargo test -p mintley-ui` |
-| Wireless selection and rows | [Settings](../apps/settings/src/lib.rs) and [view](../apps/settings/src/view.rs) | `cargo test -p mintley-settings` |
-| Playlist settings | [TRMNL rows and actions](../apps/trmnl/src/presentation/settings.rs) | `cargo test -p mintley-session trmnl` |
-| Device input and sampling | [ESP event loop](../os/esp/src/lib.rs) and [service monitor](../os/core/src/background.rs) | `cargo test -p mintley-core`, then build and boot the guest |
-| A removable app | [Clock](../apps/clock/src/lib.rs) and the [Rust SDK](../sdk/rust/src/lib.rs) | [Build and install an app](app-platform.md) |
+| What a tap, key or Back does | [Session input](../src/os/session/src/input.rs) | `cargo test -p mintley-session` |
+| Home cards, app catalog or paging | [Launcher](../src/os/session/src/launcher.rs) | `cargo test -p mintley-session` |
+| What redraws and when | [Frame selection](../src/os/session/src/frame.rs) and [compositor](../src/ui/src/compositor.rs) | `cargo test -p mintley-ui` |
+| Wireless selection and rows | [Settings](../src/apps/settings/src/lib.rs) and [view](../src/apps/settings/src/view.rs) | `cargo test -p mintley-settings` |
+| Playlist settings | [TRMNL rows and actions](../src/apps/trmnl/src/presentation/settings.rs) | `cargo test -p mintley-session trmnl` |
+| Device input and sampling | [ESP event loop](../src/os/esp/src/lib.rs) and [service monitor](../src/os/core/src/background.rs) | `cargo test -p mintley-core`, then build and boot the guest |
+| A removable app | [Clock](../src/apps/clock/src/lib.rs) and the [Rust SDK](../src/sdk/rust/src/lib.rs) | [Build and install an app](app-platform.md) |
 
 ## Following an input
 
-1. The [desktop loop](../simulator/src/desktop.rs) polls the target and feeds gestures and keys to `Session`. The e-paper surface is read-only.
-2. The session routes input to the visible layer. Its return value, `Effect`, describes work for the [platform adapter](../simulator/src/target.rs). Focus changes usually need no device command.
-3. The [emulator transport](../simulator/src/emulator.rs) delivers firmware reports in order. A successful Clock run sends a page before the result. A guest that returns without a page goes back to Apps.
+1. The [desktop loop](../src/simulator/src/desktop.rs) polls the target and feeds gestures and keys to `Session`. The e-paper surface is read-only.
+2. The session routes input to the visible layer. Its return value, `Effect`, describes work for the [platform adapter](../src/simulator/src/target.rs). Focus changes usually need no device command.
+3. The [emulator transport](../src/simulator/src/emulator.rs) delivers firmware reports in order. A successful Clock run sends a page before the result. A guest that returns without a page goes back to Apps.
 4. `Session::next_frame` combines pending changes. Hidden apps keep their state, and sleep defers updates. The panel still polls an in-progress e-paper refresh even if there is no new frame.
 
-For a navigation change, add a scenario to [the session tests](../os/session/src/tests.rs). Feed the same inputs and reports that the platform would send, then check the effect and visible screen. Use [the opt-in guest test](../simulator/src/guest_test.rs) to check the real firmware transport after rebuilding the image.
+For a navigation change, add a scenario to [the session tests](../src/os/session/src/tests.rs). Feed the same inputs and reports that the platform would send, then check the effect and visible screen. Use [the opt-in guest test](../src/simulator/src/guest_test.rs) to check the real firmware transport after rebuilding the image.
 
 The simulator stores normal user data in `.mintley`. The guest test uses a separate directory under `target/esp32s3`. See [the README](../README.md#verify) for the full verification commands and hardware prerequisites.

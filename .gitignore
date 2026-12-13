@@ -1,7 +1,7 @@
 /target/
 /.mintley/
-/firmware/.embuild/
-/firmware/target/
+/src/firmware/.embuild/
+/src/firmware/target/
 /firmware/.vscode/settings.json
 **/__pycache__/
 .env

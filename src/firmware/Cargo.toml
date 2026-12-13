@@ -1,0 +1,19 @@
+[package]
+name = "mintley-esp32s3"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[features]
+trmnl-x = ["mintley-esp-os/trmnl-x", "mintley-esp-drivers/trmnl-x"]
+
+[dependencies]
+esp-idf-sys = "=0.38.1"
+mintley-esp-drivers = { path = "../drivers/esp" }
+mintley-esp-os = { path = "../os/esp" }
+
+[build-dependencies]
+embuild = { version = "0.33.7", features = ["espidf"] }
+
+[profile.release]
+opt-level = "s"
