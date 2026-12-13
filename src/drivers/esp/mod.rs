@@ -6,6 +6,11 @@ pub mod http;
 #[cfg(feature = "trmnl-x")]
 pub(crate) mod i2c;
 #[cfg(feature = "trmnl-x")]
+pub mod identity;
+#[cfg(not(feature = "trmnl-x"))]
+#[path = "../../simulator/identity.rs"]
+pub mod identity;
+#[cfg(feature = "trmnl-x")]
 pub mod iqs323;
 #[cfg(feature = "trmnl-x")]
 pub mod modem;

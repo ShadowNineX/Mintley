@@ -4,6 +4,7 @@ pub mod background;
 pub mod completion;
 pub mod display;
 pub mod filesystem;
+pub mod history;
 pub mod keyboard;
 pub mod navigation;
 pub mod package;

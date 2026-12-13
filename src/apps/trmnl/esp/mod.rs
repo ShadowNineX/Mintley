@@ -329,7 +329,7 @@ impl Player {
                 self.report_pairing(state);
             }
             Command::Identity => {
-                let state = if self.identity.virtual_mac().is_none() {
+                let state = if self.identity.mac.is_none() || self.identity.store_unavailable() {
                     Pairing::Unavailable
                 } else if self.identity.link.is_some() {
                     Pairing::Linked
@@ -394,12 +394,18 @@ impl Player {
             self.report_pairing(Pairing::Offline);
             return;
         }
-        let Some(mac) = self.identity.mac().and_then(|mac| CString::new(mac).ok()) else {
+        let Some(mac) = self
+            .identity
+            .mac
+            .as_deref()
+            .and_then(|mac| CString::new(mac).ok())
+        else {
             self.report_pairing(Pairing::Unavailable);
             return;
         };
         let headers = [
             (c"ID", mac.as_c_str()),
+            (c"Content-Type", c"application/json"),
             (c"Model", c"x"),
             (c"FW-Version", VERSION_HEADER),
             (c"Width", c"1872"),
@@ -412,14 +418,13 @@ impl Player {
                 Err(SetupError::UnknownDevice) => Pairing::UnknownDevice,
                 Err(SetupError::Invalid) => Pairing::Unavailable,
             },
-            Ok(http::Response::Redirect(_)) => Pairing::Unavailable,
-            Err(_) => Pairing::Offline,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Pairing::UnknownDevice,
+            Ok(http::Response::Redirect(_)) | Err(_) => Pairing::Unavailable,
         };
         self.report_pairing(state);
     }
 
     fn report_pairing(&self, state: Pairing) {
-        let mac = self.identity.mac();
         let friendly_id = self
             .identity
             .link
@@ -428,7 +433,7 @@ impl Player {
         crate::report!(
             "MINTLEY TRMNL PAIRING {} {} {}",
             state.code(),
-            mac.as_deref().unwrap_or("-"),
+            self.identity.mac.as_deref().unwrap_or("-"),
             friendly_id.unwrap_or("-")
         );
     }
@@ -635,7 +640,7 @@ impl Player {
             mac = link
                 .friendly_id
                 .as_ref()
-                .and_then(|_| self.identity.mac())
+                .and(self.identity.mac.as_deref())
                 .and_then(|address| CString::new(address).ok());
             if let Some(mac) = &mac {
                 cloud_headers.push((c"ID", mac.as_c_str()));

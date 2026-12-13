@@ -29,7 +29,7 @@ component WifiSignal inherits Rectangle {
         width: 6px;
         height: 6px;
         border-radius: 3px;
-        background: root.bars > 0 ? Ink.strong : Ink.rule;
+        background: root.bars != 0 ? Ink.strong : Ink.rule;
     }
 }
 

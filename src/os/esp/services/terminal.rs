@@ -1,3 +1,4 @@
+use mintley::os::history::{Escape, History, Key};
 use std::{
     ffi::CStr,
     io::{self, Read, Write},
@@ -30,7 +31,8 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
     let mut size = 0;
     let mut overflow = false;
     let mut after_cr = false;
-    let mut escape = Escape::None;
+    let mut escape = Escape::default();
+    let mut history = History::default();
     let mut deadline = Instant::now() + IDLE_TIMEOUT;
     channel.write_all(PROMPT)?;
 
@@ -52,7 +54,9 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
             after_cr = byte == b'\r';
             let repeated_tab = last_tab;
             last_tab = byte == b'\t';
+            let key = escape.feed(byte);
             if let Some((_, password)) = secret.as_mut() {
+                let Key::Byte(byte) = key else { continue };
                 match byte {
                     b'\r' | b'\n' | 3 | 4 => {
                         let (ssid, password) = secret.take().unwrap();
@@ -86,6 +90,29 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 }
                 continue;
             }
+            let byte = match key {
+                Key::Ignore => continue,
+                Key::Byte(byte) => byte,
+                Key::Older | Key::Newer => {
+                    if overflow {
+                        continue;
+                    }
+                    let selected = if key == Key::Older {
+                        history.older(&command[..size])
+                    } else {
+                        history.newer()
+                    };
+                    if let Some(line) = selected {
+                        size = line.len();
+                        command[..size].copy_from_slice(line);
+                        channel.reset_budget();
+                        channel.write_all(b"\r\x1b[2K")?;
+                        channel.write_all(PROMPT)?;
+                        channel.write_all(line)?;
+                    }
+                    continue;
+                }
+            };
             if matches!(byte, b'\r' | b'\n' | 3) {
                 channel.reset_budget();
                 if byte == 3 {
@@ -101,6 +128,7 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                         if line == c"exit" {
                             return Ok(0);
                         }
+                        history.remember(line.to_bytes());
                         shell.run(
                             line,
                             &mut TerminalWriter {
@@ -116,7 +144,7 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 }
                 size = 0;
                 overflow = false;
-                escape = Escape::None;
+                history.reset();
                 channel.reset_budget();
                 if let Some(ssid) = shell.password_for.take() {
                     secret = Some((ssid, Password(Vec::with_capacity(64))));
@@ -126,7 +154,7 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 }
             } else if byte == 4 && size == 0 && !overflow {
                 return Ok(0);
-            } else if !escape.consume(byte) && !overflow {
+            } else if !overflow {
                 match byte {
                     b'\t' => {
                         let matches = shell.complete(&command[..size]);
@@ -177,26 +205,6 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
         }
     }
     Ok(0)
-}
-
-#[derive(Clone, Copy)]
-enum Escape {
-    None,
-    Prefix,
-    Sequence,
-}
-
-impl Escape {
-    fn consume(&mut self, byte: u8) -> bool {
-        *self = match (*self, byte) {
-            (_, 27) => Self::Prefix,
-            (Self::Prefix, b'[' | b'O') => Self::Sequence,
-            (Self::Sequence, 0..=0x3f) => Self::Sequence,
-            (Self::None, _) => return false,
-            _ => Self::None,
-        };
-        true
-    }
 }
 
 struct TerminalWriter<'a> {

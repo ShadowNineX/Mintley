@@ -11,7 +11,7 @@ use std::sync::{
 };
 
 use esp_idf_sys::{self as sys, EspError};
-use mintley::drivers::modem::{AccessPoint, Error, Link, collect_network, joined_rssi};
+use mintley::drivers::modem::{AccessPoint, Error, Link, collect_network};
 
 use crate::drivers::panel;
 
@@ -69,17 +69,12 @@ pub(crate) fn online() -> bool {
 pub(crate) fn rssi() -> Option<i8> {
     let mut radio = RADIO.try_lock().ok()?;
     let link = radio.link.as_mut()?;
-    let mut reading = None;
-    let status = link.command(b"AT+CWJAP?", 1, |line| {
-        if let Some(value) = joined_rssi(line) {
-            reading = Some(value);
-        }
-    });
-    if status.is_err() || !link.online || reading.is_none() {
+    let reading = link.signal_rssi();
+    if !link.online {
         radio.lost();
         return None;
     }
-    reading
+    reading.ok().flatten()
 }
 
 pub(crate) fn scan(limit: usize) -> Result<(), Error> {

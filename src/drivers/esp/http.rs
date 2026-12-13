@@ -130,6 +130,9 @@ pub fn request(
             .map(Response::Redirect)
             .ok_or_else(|| io::Error::other("redirect without a destination"));
     }
+    if status == 404 {
+        return Err(io::ErrorKind::NotFound.into());
+    }
     if !(200..300).contains(&status) || length > limit as i64 {
         return Err(io::Error::other(format!("HTTPS response status {status}")));
     }

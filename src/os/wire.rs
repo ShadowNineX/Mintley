@@ -110,7 +110,11 @@ pub fn decode_report(line: &str) -> Option<Report> {
         let mut fields = fields.split_ascii_whitespace();
         let minute: u16 = fields.next()?.parse().ok().filter(|&value| value <= 1440)?;
         let battery: u8 = fields.next()?.parse().ok().filter(|&value| value <= 101)?;
-        let wifi_bars = fields.next()?.parse().ok().filter(|&value| value <= 3)?;
+        let wifi_bars = fields
+            .next()?
+            .parse()
+            .ok()
+            .filter(|value| (-1..=3).contains(value))?;
         if fields.next().is_some() {
             return None;
         }

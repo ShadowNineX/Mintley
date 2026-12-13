@@ -3,9 +3,11 @@
 use super::{Kind, Radio, decode_hex};
 use crate::os::services::ssh;
 use mintley::os::radio::{Command, Item, Network, Phase, Report};
+use mintley::os::status::signal_bars;
 use std::{
     ffi::CStr,
     io::Write,
+    sync::atomic::{AtomicI8, Ordering},
     sync::{LazyLock, Mutex},
     thread,
     time::{Duration, Instant},
@@ -19,6 +21,13 @@ struct State {
 
 static WIFI: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 static BLE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+
+// Share the panel sample. A shell query must never compete for the C5 UART.
+static RSSI: AtomicI8 = AtomicI8::new(0);
+
+pub(in crate::os) fn signal(dbm: Option<i8>) {
+    RSSI.store(dbm.unwrap_or(0), Ordering::Relaxed);
+}
 
 fn state(kind: Kind) -> &'static Mutex<State> {
     match kind {
@@ -141,6 +150,14 @@ pub(in crate::os) fn status(kind: Kind, out: &mut dyn Write) -> i32 {
         let power = if net.off { "off" } else { "on" };
         if net.off && net.power_notice.is_empty() {
             format!("{} off", kind.title())
+        } else if kind == Kind::Wifi && !net.off && net.phase == Phase::Connected {
+            let dbm = RSSI.load(Ordering::Relaxed);
+            let strength = if dbm == 0 {
+                "signal unavailable".to_string()
+            } else {
+                format!("{dbm} dBm ({}/3 bars)", signal_bars(Some(dbm)))
+            };
+            format!("Wi-Fi on - {} - {strength}", net.status())
         } else {
             format!("{} {power} - {}", kind.title(), net.status())
         }

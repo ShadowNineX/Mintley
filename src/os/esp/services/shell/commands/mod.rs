@@ -8,7 +8,7 @@ use std::{
     ptr,
 };
 
-pub(in crate::os) use apps::{enable_local_http, take_apps_changed};
+pub(in crate::os) use apps::take_apps_changed;
 pub(in crate::os) use clear::CLEAR_SCREEN;
 
 enum Handler {

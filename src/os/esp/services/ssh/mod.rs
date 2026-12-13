@@ -1,7 +1,6 @@
 mod keys;
 mod transport;
 
-use super::shell;
 use crate::os::app_runtime::store as app_store;
 
 pub fn active() -> bool {
@@ -12,7 +11,6 @@ pub fn handle(line: &str, asleep: bool) -> bool {
     match line {
         "ssh-stop" => transport::stop(),
         "ssh-start" => start(asleep),
-        "app-local-http" => shell::enable_local_http(),
         line if line.starts_with("ssh-enable ") && !asleep => {
             if save_key(&line["ssh-enable ".len()..]) {
                 start(false);

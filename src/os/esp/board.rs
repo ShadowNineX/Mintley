@@ -121,8 +121,10 @@ impl Board {
             elapsed.as_millis() as u64,
             awake,
             self.radio.wifi_online(),
-            || (battery::reading(), wifi::rssi()),
+            battery::reading,
+            wifi::rssi,
         );
+        super::services::radio::console::signal(system.wifi_rssi);
         self.player.set_system(system);
         if awake {
             let mut status =

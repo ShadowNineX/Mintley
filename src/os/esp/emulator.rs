@@ -44,9 +44,14 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
             dispatch(&mut device, now_ms, event)?;
         }
 
-        let system = monitor.update(now_ms, !device.is_asleep(), radio.wifi_online(), || {
-            (clock.check_in_battery(battery::reading()), wifi::rssi())
-        });
+        let system = monitor.update(
+            now_ms,
+            !device.is_asleep(),
+            radio.wifi_online(),
+            || clock.check_in_battery(battery::reading()),
+            wifi::rssi,
+        );
+        radio::console::signal(system.wifi_rssi);
         if system.awake {
             let status = clock
                 .status(now_ms, system.battery.percent, system.wifi_online)

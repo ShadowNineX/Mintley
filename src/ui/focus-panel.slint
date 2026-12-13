@@ -56,6 +56,9 @@ export component FocusPanel inherits Window {
     // Keep the non-default key glyphs in a root input property so Slint embeds
     // them even when the keyboard's accessible description is lowered away.
     in property <string> keyboard-description: "Svenska adds å, ä, ö. Shift selects Å, Ä, Ö. Symbols include `.";
+    // Rust supplies status messages and rotation labels at runtime. Include
+    // their punctuation in the software renderer's embedded glyph set too.
+    in property <string> status-punctuation: "’…°";
     in property <string> network-title;
     in property <string> network-status;
     in property <string> network-label;

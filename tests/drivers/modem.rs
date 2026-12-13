@@ -136,3 +136,25 @@ fn send_requires_prompt_and_final_confirmation() {
     assert_eq!(link.send(b"test"), Err(Error::Rejected));
     assert!(!link.online);
 }
+
+#[test]
+fn association_query_distinguishes_busy_invalid_and_disconnected() {
+    let mut link = from_reply(
+        b"+CWJAP:\"test,net\",\"00:01:02:03:04:05\",40,-69,0,1,3,0,1\r\nOK\r\n\
+          +CWJAP:invalid\r\nOK\r\nERROR\r\nNo AP\r\nOK\r\n",
+    );
+    link.online = true;
+    assert_eq!(link.signal_rssi(), Ok(Some(-69)));
+    assert_eq!(link.port.tx, b"AT+CWJAP?\r\n");
+    assert_eq!(link.signal_rssi(), Ok(None));
+    assert!(link.online);
+    assert_eq!(link.signal_rssi(), Err(Error::Rejected));
+    assert!(link.online);
+    assert_eq!(link.signal_rssi(), Ok(None));
+    assert!(!link.online);
+
+    let mut link = from_reply(b"WIFI DISCONNECT\r\nOK\r\n");
+    link.online = true;
+    assert_eq!(link.signal_rssi(), Ok(None));
+    assert!(!link.online);
+}

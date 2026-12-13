@@ -35,9 +35,13 @@ Use `reboot` to restart Mintley. On an X, `reboot bootloader` enters [USB flash 
 
 Press **Tab** at the end of the line to complete a command, installed app, subcommand or path. Tab extends a shared prefix. Press it again to list up to 64 candidates. For example, type `wi`, Tab, `sta`, Tab and Enter to check Wi-Fi status. Tab never submits the command.
 
+Use **Up** and **Down** to browse the last 16 commands in this USB or SSH session. Press **Enter** to run the displayed line. Down past the newest command restores your unfinished line. **Ctrl+C** discards your edits. History stays in RAM and disappears when the session ends. Blank lines, adjacent duplicates, commands starting with a space, ordinary `wifi connect` lines and hidden password input are excluded.
+
 ### Wi-Fi and Bluetooth LE
 
 The console and Settings share radio power switches, scan results and connection state. Use `wifi` or `bluetooth` alone to see status. Both accept `on`, `off`, `status`, `scan`, `list`, `connect` and `disconnect`. Scans can take several seconds. `list` shows the latest results without starting another scan.
+
+When connected, `wifi status` prints the [same signal reading and bar count](modem.md#signal-strength) as the status bar. A scan can show a different access point with the same network name.
 
 | Action | Wi-Fi | Bluetooth LE |
 | --- | --- | --- |

@@ -21,8 +21,26 @@ The C5 path accepts visible open and personal Wi-Fi networks. It filters
 enterprise and WEP scan entries. The driver caps the list at 32 names.
 Connection status and errors go to the OS, with no credential or raw
 command logging. Explicit disconnect cancels an active join or relay.
-The OS samples signal on connection and once a minute while awake. It may
-take that long to notice a lost C5 link when there is no traffic.
+
+## Signal strength
+
+Run `wifi status` to compare the latest sample with the panel. Mintley reads
+the connected access point from [AT+CWJAP? on the C5](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/Wi-Fi_AT_Commands.html)
+or the most recent beacon via [esp_wifi_sta_get_rssi on the S3](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/network/esp_wifi.html#_CPPv421esp_wifi_sta_get_rssiPi).
+It samples on connection, on wake and every 10 seconds while awake. A missing
+or invalid reading triggers a retry after 3 seconds. Reading status does not
+start a scan. Battery sampling stays on its own one-minute timer.
+
+| Connection | Dark parts of the icon |
+| --- | --- |
+| Disconnected | None |
+| Connected, no measurement | Dot only |
+| −81 dBm or weaker | Dot and one arc |
+| −80 through −68 dBm | Dot and two arcs |
+| −67 dBm or stronger | Dot and three arcs |
+
+These are Mintley's display thresholds. RSSI measures received signal power.
+It does not measure internet speed or whether a server is reachable.
 
 ## Board interface and power
 

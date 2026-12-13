@@ -191,6 +191,22 @@ impl<P: Port> Link<P> {
         self.command(cmd, 5, |_| {})
     }
 
+    /// A missing measurement alone does not mean the station disconnected.
+    pub fn signal_rssi(&mut self) -> Result<Option<i8>, Error> {
+        let mut no_ap = false;
+        let mut reading = None;
+        self.command(b"AT+CWJAP?", 1, |line| {
+            no_ap |= line == b"No AP";
+            if let Some(value) = joined_rssi(line) {
+                reading = Some(value);
+            }
+        })?;
+        if no_ap {
+            self.online = false;
+        }
+        Ok(reading.filter(|_| self.online))
+    }
+
     fn start(&mut self, cmd: &[u8], seconds: u32) -> Result<(), Error> {
         self.port.begin(seconds);
         self.port.write(cmd)?;

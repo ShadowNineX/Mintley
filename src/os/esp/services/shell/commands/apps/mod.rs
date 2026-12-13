@@ -1,5 +1,3 @@
-mod packages;
-
 use std::{
     ffi::{CStr, c_int},
     fs::File,
@@ -11,7 +9,14 @@ use mintley::os::apps::{AppId, Failure, MAX_MODULE_BYTES, UserAppId};
 
 use super::Session;
 use crate::os::app_runtime::{self as app_host, store::AppStore};
-pub(in crate::os) use packages::enable_local_http;
+#[cfg(not(feature = "trmnl-x"))]
+use crate::os::packages::download;
+
+#[cfg(feature = "trmnl-x")]
+fn download(url: &str) -> Result<Vec<u8>, Failure> {
+    crate::drivers::http::download(url.into(), MAX_MODULE_BYTES, |_| false)
+        .map_err(|_| Failure::Download)
+}
 
 pub(super) const HANDLER: super::Handler = super::Handler::Rust(run);
 pub(super) const USAGE: &str =
@@ -67,7 +72,7 @@ fn manage(session: &Session, args: &[&CStr]) -> Result<Option<String>, Failure> 
         [command, id, url] if *command == c"install-url" => {
             let id = parse_user_id(id)?;
             let url = url.to_str().map_err(|_| Failure::Download)?;
-            let image = packages::download(url)?;
+            let image = download(url)?;
             install(&store, id, &image)?
         }
         [command, id] if *command == c"run" => {

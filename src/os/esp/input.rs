@@ -11,6 +11,14 @@ use crate::os::{
     services::{radio::Radio, ssh},
 };
 
+fn service(line: &str, asleep: bool) -> bool {
+    if line == "app-local-http" {
+        super::packages::enable_local_http();
+        return true;
+    }
+    ssh::handle(line, asleep)
+}
+
 pub struct Input {
     touch: TouchInput,
     stream: TouchStream,
@@ -42,7 +50,7 @@ impl Input {
             } else {
                 let event = match byte {
                     Some(byte) if trmnl.receiving() && trmnl.handle(byte) => Event::Tick,
-                    Some(byte) if apps.handle(byte, asleep, ssh::handle) => Event::Tick,
+                    Some(byte) if apps.handle(byte, asleep, service) => Event::Tick,
                     Some(byte) if radio.handle(byte) => Event::Tick,
                     Some(byte) if trmnl.handle(byte) => Event::Tick,
                     Some(b'&') => {

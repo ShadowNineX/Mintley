@@ -473,3 +473,44 @@ fn trmnl_preferences_keep_the_menu_selection_and_skip_read_only_rows() {
     assert_eq!(info.title, "Device information");
     assert_eq!(info.focus, 0);
 }
+
+#[test]
+fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
+    let mut session = Session::default();
+    let _ = session.input(Input::Move(2));
+    let _ = session.input(Input::Select);
+    let _ = session.input(Input::Connectivity);
+    session.trmnl(wire::Report::Preferences {
+        source: Source::Cloud,
+        seconds: 900,
+        fullscreen: false,
+    });
+    for _ in 0..5 {
+        let _ = session.input(Input::Vertical(1));
+    }
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl("^identity\n".into())
+    );
+    for (state, id, label) in [
+        ("ready", "-", "Not paired"),
+        ("unregistered", "-", "Not recognized"),
+        ("linked", "ABC123", "ABC123"),
+    ] {
+        let line = format!("MINTLEY TRMNL PAIRING {state} 34:00:00:00:00:01 {id}");
+        session.trmnl(wire::Report::decode(&line).unwrap());
+        let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert_eq!(page.entries[1].label, "Device MAC address");
+        assert_eq!(page.entries[1].detail, "34:00:00:00:00:01");
+        assert_eq!(page.entries[2].detail, label);
+        if state == "ready" {
+            assert_eq!(page.focus, 1);
+            assert_eq!(
+                session.input(Input::Select),
+                Effect::Trmnl("^pair\n".into())
+            );
+        }
+    }
+}

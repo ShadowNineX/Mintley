@@ -51,7 +51,7 @@ For localhost testing, add `--app-local-http` to the emulator launch options and
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/factory-apps/wasm32-unknown-unknown/release
 ```
 
-In the Mintley SSH shell, run `apps install-url clock http://localhost:8000/clock.wasm.gz`. With this flag, the package installer resolves localhost to the emulator's host gateway. The flag is scoped to the current emulator run.
+In the Mintley SSH shell, run `apps install-url clock http://localhost:8000/clock.wasm.gz`. With this flag, the package installer resolves localhost to the emulator's host gateway. The flag is scoped to the current emulator run. The [localhost adapter](../src/simulator/packages.rs) is compiled only for the emulator. On the physical X, `apps install-url` requires HTTPS on every request, including redirects.
 
 ## Device administration
 

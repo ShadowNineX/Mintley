@@ -256,13 +256,18 @@ impl Trmnl {
                         .then_some(Action::Pair),
                 ),
                 Row::new(
-                    "BYOD MAC address",
-                    self.mac.as_deref().unwrap_or_default(),
+                    "Device MAC address",
+                    self.mac.as_deref().unwrap_or("Unavailable"),
                     None,
                 ),
                 Row::new(
                     "Friendly ID",
-                    self.friendly_id.as_deref().unwrap_or_default(),
+                    self.friendly_id.as_deref().unwrap_or(match self.pairing {
+                        Pairing::Connecting => "Looking up…",
+                        Pairing::UnknownDevice => "Not recognized",
+                        Pairing::Linked | Pairing::Unavailable => "Unavailable",
+                        Pairing::Ready | Pairing::Offline => "Not paired",
+                    }),
                     None,
                 ),
             ],
@@ -298,12 +303,10 @@ impl Trmnl {
         let (status, empty) = match (self.page, self.source, self.account) {
             (SettingsPage::Pairing, _, _) => (
                 match self.pairing {
-                    Pairing::Ready => {
-                        "Save this MAC under Developer Perks for your BYOD device, then select Pair."
-                    }
+                    Pairing::Ready => "Select Pair with website to retrieve your Friendly ID.",
                     Pairing::Connecting => "Looking up your device…",
                     Pairing::UnknownDevice => {
-                        "TRMNL doesn’t recognize this MAC yet. Save it on the website, then try again."
+                        "TRMNL doesn’t recognize this MAC. Check the device on TRMNL."
                     }
                     Pairing::Linked => "Device key saved.",
                     Pairing::Offline => "Connect to Wi-Fi before pairing.",

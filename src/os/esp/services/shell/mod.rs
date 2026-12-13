@@ -1,5 +1,5 @@
 mod commands;
-pub(in crate::os) use commands::{CLEAR_SCREEN, enable_local_http, names, take_apps_changed};
+pub(in crate::os) use commands::{CLEAR_SCREEN, names, take_apps_changed};
 mod vfs;
 
 use std::{

@@ -24,6 +24,12 @@ pub fn device_token(value: &str) -> Option<CString> {
     .flatten()
 }
 
+pub fn format_mac(address: [u8; 6]) -> Option<String> {
+    let [a, b, c, d, e, f] = address;
+    (address != [0; 6] && a & 1 == 0)
+        .then(|| format!("{a:02X}:{b:02X}:{c:02X}:{d:02X}:{e:02X}:{f:02X}"))
+}
+
 pub fn friendly_id(value: &str) -> Option<&str> {
     ((6..=MAX_FRIENDLY_ID_BYTES).contains(&value.len())
         && value

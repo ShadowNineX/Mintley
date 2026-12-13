@@ -1,6 +1,7 @@
 """Use a disposable ESP flash, SSH key, virtual AP and Bumble sensor."""
 import asyncio
 from pathlib import Path
+import re
 import runpy
 import socket
 import tempfile
@@ -39,8 +40,25 @@ async def test():
                     await device.expect("MINTLEY RADIO WIFI STATE connected", prefix=True)
                 result = await ssh([], data=b"wi\tsta\t\ncat /etc/os-r\t\nwifi s\t\t\x03\nexit\n")
                 assert b"wifi status" in result and b"Wi-Fi on" in result
+                signal = re.search(rb"(-\d+) dBm \(([123])/3 bars\)", result)
+                if signal:
+                    dbm, bars = map(int, signal.groups())
+                    assert -126 <= dbm < 0 and bars == 1 + (dbm >= -80) + (dbm >= -67)
+                    print(f"Emulated Wi-Fi reports {dbm} dBm and {bars}/3 bars.", flush=True)
+                else:
+                    assert b"signal unavailable" in result
+                    print("Emulated Wi-Fi has no measured signal.", flush=True)
                 assert b"ID=mintley" in result and b"scan  status" in result
                 print("Command, subcommand and path completion passed.", flush=True)
+                history = await ssh([], data=(
+                    b"\x1b[A\necho first\necho second\n\x1b[A\x1b[A\n"
+                    b"echo draft\x1bOA\x1bOB\n\x1b[A\x7fT\n\x1b[A\x03\nexit\n"
+                ))
+                assert b"wifi status" not in history
+                assert history.splitlines().count(b"first") == 2
+                assert history.splitlines().count(b"second") == 1
+                assert b"draft" in history.splitlines() and b"drafT" in history.splitlines()
+                print("Interactive history, editing and draft restore passed.", flush=True)
                 assert b"Stop SSH" in await ssh(["wifi off"], code=1)
                 assert b"Stop SSH" in await ssh(["wifi disconnect"], code=1)
                 assert settings["SSID"] in await ssh(["wifi scan"])

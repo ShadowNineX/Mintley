@@ -97,6 +97,9 @@ impl Trmnl {
                 mac,
                 friendly_id,
             } => {
+                if self.page == SettingsPage::Pairing && self.mac.is_none() && mac.is_some() {
+                    self.focus = 1;
+                }
                 self.pairing = state;
                 self.mac = mac;
                 self.friendly_id = friendly_id;

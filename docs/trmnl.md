@@ -14,11 +14,25 @@ Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` dir
 
 After building the ESP32-S3 image, run `cargo run --locked -- --esp --trmnl-demo` from the workspace. Open **TRMNL** and tap the center zone to advance. The demo serves sample PNGs from a loopback Display API, advances every 30 seconds, and uses temporary virtual flash. Python 3 is required on the same host as the emulator.
 
+## Pair a physical TRMNL X
+
+Connect Wi-Fi, then open **Settings → TRMNL → Source → TRMNL Cloud**.
+Choose **Pair with TRMNL → Pair with website**. Mintley sends the X's factory
+station MAC to the setup endpoint and shows the Friendly ID returned by TRMNL.
+An X already registered to your account keeps its existing identity. There is
+no need to create a BYOD device or delete the original device.
+
+The [hardware identity driver](../src/drivers/esp/identity.rs) reads the ESP32-S3
+station address directly, as [stock firmware does](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/src/device_id.cpp).
+This works even when the C5 handles 5 GHz. If TRMNL does not recognize the
+address, the app shows that result and keeps any saved pairing. Only a
+successful lookup and save can supply a new Friendly ID.
+
 ## Pair a separate device on TRMNL.com
 
 1. Claim a BYOD device on TRMNL. Use the Friendly ID supplied by the claim in the website's **Add new device** dialog. Stock firmware calls `GET /api/setup` with its MAC to retrieve the Friendly ID and device API key after TRMNL knows the device. [Claim a device](https://trmnl.com/claim-a-device) · [TRMNL BYOD setup](https://docs.trmnl.com/go/diy/byod)
 2. Launch the normal simulator with `cargo run --locked -- --esp --wifi`. Select **Settings → TRMNL → Source → TRMNL Cloud**, then open **Pair with TRMNL** from the TRMNL settings menu.
-3. On the website, open the new BYOD device's **Developer Perks** and save the **BYOD MAC address** Mintley displays. Return to Mintley and select **Pair with website**. Mintley calls the official setup endpoint and shows the returned Friendly ID after saving the key.
+3. On the website, open the new BYOD device's **Developer Perks** and enter the simulator's **Device MAC address** in the BYOD MAC field. Return to Mintley and select **Pair with website**. Mintley calls the official setup endpoint and shows the returned Friendly ID after saving the key.
 4. Open **TRMNL** on Mintley Home. Close the emulator normally to save virtual flash. Keep the same `MINTLEY_ESP_STATE` path or the default `.mintley/esp32s3.nvs.bin` between launches. The stored MAC, Friendly ID, and device key are reused.
 
 The virtual flash contains the device key. Keep it private. The simulator demo uses different, temporary flash.

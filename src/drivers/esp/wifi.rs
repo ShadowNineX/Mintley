@@ -39,27 +39,12 @@ pub fn rssi() -> Option<i8> {
     if !online() {
         return None;
     }
-    let mut access_point = sys::wifi_ap_record_t::default();
-    EspError::convert(unsafe { sys::esp_wifi_sta_get_ap_info(&mut access_point) }).ok()?;
-    (access_point.rssi < 0).then_some(access_point.rssi)
+    // Sample the most recent beacon from the associated AP, never a scan result.
+    let mut dbm = 0;
+    EspError::convert(unsafe { sys::esp_wifi_sta_get_rssi(&mut dbm) }).ok()?;
+    i8::try_from(dbm).ok()
 }
 
-pub fn station_mac() -> Option<[u8; 6]> {
-    let mut address = [0; 6];
-    EspError::convert(unsafe {
-        sys::esp_wifi_get_mac(sys::wifi_interface_t_WIFI_IF_STA, address.as_mut_ptr())
-    })
-    .ok()?;
-    Some(address)
-}
-
-/// Create a locally administered unicast address for a BYOD emulator identity.
-pub fn new_local_mac() -> [u8; 6] {
-    let mut address = [0u8; 6];
-    unsafe { sys::esp_fill_random(address.as_mut_ptr().cast(), address.len()) };
-    address[0] = (address[0] & !1) | 2;
-    address
-}
 static SCANNING: AtomicBool = AtomicBool::new(false);
 static RETRIES: AtomicU32 = AtomicU32::new(0);
 static S3_STARTED: AtomicBool = AtomicBool::new(false);

@@ -9,7 +9,14 @@ fn status_reports_keep_wifi_strength() {
         (true, Some(-90), "MINTLEY STATUS 0 100 1"),
         (true, Some(-72), "MINTLEY STATUS 0 100 2"),
         (true, Some(-51), "MINTLEY STATUS 0 100 3"),
-        (true, None, "MINTLEY STATUS 0 100 3"),
+        (true, Some(-81), "MINTLEY STATUS 0 100 1"),
+        (true, Some(-80), "MINTLEY STATUS 0 100 2"),
+        (true, Some(-68), "MINTLEY STATUS 0 100 2"),
+        (true, Some(-67), "MINTLEY STATUS 0 100 3"),
+        (true, None, "MINTLEY STATUS 0 100 -1"),
+        (true, Some(0), "MINTLEY STATUS 0 100 -1"),
+        (true, Some(-127), "MINTLEY STATUS 0 100 -1"),
+        (true, Some(1), "MINTLEY STATUS 0 100 -1"),
     ] {
         let report = Report::Status(DeviceStatus::at(0, 0, Some(100), online).with_wifi_rssi(rssi));
         assert_eq!(std::format!("{report}"), wire);
@@ -17,6 +24,7 @@ fn status_reports_keep_wifi_strength() {
     }
     assert_eq!(decode_report("MINTLEY STATUS 0 100 0 2"), None);
     assert_eq!(decode_report("MINTLEY STATUS 0 100 4"), None);
+    assert_eq!(decode_report("MINTLEY STATUS 0 100 -2"), None);
 }
 
 #[test]

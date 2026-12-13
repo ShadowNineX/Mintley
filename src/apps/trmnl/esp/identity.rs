@@ -1,52 +1,32 @@
 use std::{ffi::CStr, io};
 
-use crate::drivers::{nvs::Nvs, wifi};
+use crate::drivers::{identity::device_mac, nvs::Nvs};
 use mintley::apps::trmnl::setup::{self, DeviceLink, MAX_FRIENDLY_ID_BYTES, MAX_TOKEN_BYTES};
 
 const PRIVATE_NAMESPACE: &CStr = c"mintley_trmnl";
 const DEVICE_KEY: &CStr = c"link";
-const VIRTUAL_MAC_KEY: &CStr = c"virtual_mac";
 const SERVER_KEY: &CStr = c"server";
 const MAX_SERVER_BYTES: usize = 512;
 
 pub(super) struct Identity {
     store: Option<Nvs>,
     pub link: Option<DeviceLink>,
-    virtual_mac: Option<[u8; 6]>,
+    pub mac: Option<String>,
 }
 
 impl Identity {
     pub fn open() -> Self {
         let store = Nvs::open(PRIVATE_NAMESPACE).ok();
         let link = store.as_ref().and_then(load_link);
-        let mut mac = [0; 6];
-        let virtual_mac = store
-            .as_ref()
-            .and_then(|store| store.read_blob(VIRTUAL_MAC_KEY, &mut mac).ok().flatten())
-            .filter(|&len| len == mac.len())
-            .map(|_| mac);
         Self {
             store,
             link,
-            virtual_mac,
+            mac: device_mac().and_then(setup::format_mac),
         }
     }
 
-    pub fn virtual_mac(&mut self) -> Option<[u8; 6]> {
-        if self.virtual_mac.is_none() {
-            let mac = wifi::new_local_mac();
-            self.store
-                .as_ref()?
-                .write_blob(VIRTUAL_MAC_KEY, &mac)
-                .ok()?;
-            self.virtual_mac = Some(mac);
-        }
-        self.virtual_mac
-    }
-
-    pub fn mac(&self) -> Option<String> {
-        let [a, b, c, d, e, f] = self.virtual_mac.or_else(wifi::station_mac)?;
-        Some(format!("{a:02X}:{b:02X}:{c:02X}:{d:02X}:{e:02X}:{f:02X}"))
+    pub fn store_unavailable(&self) -> bool {
+        self.store.is_none()
     }
 
     pub fn save_link(&mut self, link: DeviceLink) -> io::Result<()> {

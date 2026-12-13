@@ -149,7 +149,7 @@ fn assert_runtime_keyboard_labels(panel: &mut Panel) {
     };
     let missing = render_key("\u{10ffff}");
     assert!(!missing.is_empty());
-    for label in ["Å", "Ä", "Ö", "å", "ä", "ö", "`"] {
+    for label in ["Å", "Ä", "Ö", "å", "ä", "ö", "`", "’", "…", "°"] {
         assert!(render_key(label) != missing, "missing glyph for {label}");
     }
 }
@@ -275,9 +275,21 @@ fn panel_renders_focus_and_keyboard_text() {
         probe
     };
     let offline = render_indicators(0, false, None);
+    let unknown = render_indicators(100, true, None);
     let weak = render_indicators(100, true, Some(-90));
+    let fair = render_indicators(100, true, Some(-72));
     let strong = render_indicators(100, true, Some(-50));
-    assert!(offline.wifi_ink < weak.wifi_ink && weak.wifi_ink < strong.wifi_ink);
+    let levels = [
+        offline.wifi_ink,
+        unknown.wifi_ink,
+        weak.wifi_ink,
+        fair.wifi_ink,
+        strong.wifi_ink,
+    ];
+    assert!(
+        levels.windows(2).all(|pair| pair[0] < pair[1]),
+        "{levels:?}"
+    );
     assert!(strong.percent_pixels.iter().any(|pixel| pixel.luma() < 8));
     assert_eq!(strong.percent_pixels, offline.percent_pixels);
 
