@@ -1,0 +1,241 @@
+import { Ink, TouchFooter } from "theme.slint";
+
+export struct Control {
+    label: string,
+    detail: string,
+    enabled: bool,
+    action: int,
+}
+
+export struct KeyRow { keys: [Control] }
+
+export component ControlButton inherits Rectangle {
+    in property <Control> control;
+    in property <bool> highlighted: false;
+    in property <bool> list-row: false;
+    in property <bool> category: false;
+
+    horizontal-stretch: 1;
+    border-radius: root.list-row ? 0px : 6px;
+    border-width: root.list-row ? 0px : root.highlighted || root.control.detail == "Current" ? 4px : 2px;
+    border-color: root.control.detail == "Current" ? Ink.strong : Ink.rule;
+    background: root.highlighted && root.control.enabled ? #dddddd : white;
+    accessible-role: button;
+    accessible-label: root.control.label;
+    accessible-description: root.control.detail;
+    accessible-enabled: root.control.enabled;
+
+    Text {
+        x: root.list-row ? 32px : 8px;
+        y: 0px;
+        width: root.category ? parent.width - 64px :
+            root.list-row && root.control.detail != "" ? parent.width * 0.62 - self.x : parent.width - 2 * self.x;
+        height: root.category && root.control.detail != "" ? 88px : parent.height;
+        text: root.control.label;
+        font-size: root.category ? 48px : root.list-row ? 43px : 37px;
+        font-weight: 700;
+        color: root.control.enabled ? Ink.strong : Ink.disabled;
+        horizontal-alignment: root.list-row ? left : center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.list-row && root.control.detail != "" : Text {
+        x: root.category ? 32px : parent.width * 0.62;
+        y: root.category ? 80px : 0px;
+        width: parent.width - self.x - 32px;
+        height: root.category ? 50px : parent.height;
+        text: root.control.detail;
+        font-size: 34px;
+        color: root.control.enabled ? Ink.secondary : Ink.disabled;
+        horizontal-alignment: root.category ? left : right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.list-row : Rectangle {
+        y: parent.height - self.height;
+        height: 2px;
+        background: Ink.rule;
+    }
+}
+
+export component WirelessScreen inherits Rectangle {
+    in property <bool> keyboard-visible;
+    in property <bool> menu-visible;
+    in property <bool> compact-rows;
+    in property <string> keyboard-description;
+    in property <string> screen-title;
+    in property <string> status;
+    in property <string> label;
+    in property <string> empty;
+    in property <string> page-label;
+    in property <string> password-mask;
+    in property <int> focused-action;
+    in property <[Control]> controls;
+    in property <[Control]> entries;
+    in property <[KeyRow]> key-rows;
+
+    background: white;
+
+    Text {
+        x: 132px;
+        y: 92px;
+        width: parent.width - 264px;
+        text: root.screen-title;
+        font-size: 63px;
+        font-weight: 700;
+        color: Ink.strong;
+        overflow: elide;
+    }
+    Text {
+        x: 132px;
+        y: 175px;
+        width: parent.width - 264px;
+        text: root.status;
+        font-size: 39px;
+        color: Ink.secondary;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 132px;
+        y: 249px;
+        width: parent.width - 264px;
+        height: 3px;
+        background: Ink.rule;
+    }
+
+    if !root.keyboard-visible : VerticalLayout {
+        x: 132px;
+        y: 287px;
+        width: parent.width - 264px;
+        height: 900px;
+        alignment: start;
+        spacing: 0px;
+
+        for control in root.controls : ControlButton {
+            height: root.menu-visible ? 156px : 76px;
+            control: control;
+            list-row: true;
+            category: root.menu-visible;
+            highlighted: control.action == root.focused-action;
+        }
+        if !root.menu-visible : Rectangle {
+            height: 112px;
+            Text {
+                y: 39px;
+                width: parent.width;
+                font-size: 43px;
+                font-weight: 700;
+                color: Ink.strong;
+                text: root.label;
+            }
+            Text {
+                y: 39px;
+                width: parent.width;
+                text: root.page-label;
+                horizontal-alignment: right;
+                font-size: 35px;
+                color: Ink.secondary;
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 2px;
+                background: Ink.rule;
+            }
+        }
+        for entry in root.entries : ControlButton {
+            height: root.compact-rows ? 76px : 80px;
+            control: entry;
+            list-row: true;
+            highlighted: entry.action == root.focused-action;
+        }
+        if !root.menu-visible && root.entries.length == 0 : Text {
+            height: 106px;
+            text: root.empty;
+            font-size: 39px;
+            color: Ink.secondary;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.keyboard-visible : Rectangle {
+        x: 132px;
+        y: 296px;
+        width: parent.width - 264px;
+        height: 883px;
+        accessible-role: groupbox;
+        accessible-label: "Wi-Fi password keyboard";
+        accessible-description: root.keyboard-description;
+
+        Text {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            text: "Wi-Fi password";
+            font-size: 39px;
+            font-weight: 700;
+            color: Ink.strong;
+        }
+        Rectangle {
+            y: 64px;
+            height: 117px;
+            border-width: 3px;
+            border-color: Ink.rule;
+            border-radius: 6px;
+            Text {
+                x: 34px;
+                width: parent.width - 68px;
+                height: parent.height;
+                text: root.password-mask;
+                vertical-alignment: center;
+                font-size: 48px;
+                color: Ink.strong;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            y: 236px;
+            height: 608px;
+            spacing: 16px;
+            alignment: start;
+            for row in root.key-rows : HorizontalLayout {
+                height: 108px;
+                spacing: 16px;
+                for key in row.keys : ControlButton {
+                    control: key;
+                    highlighted: key.action == root.focused-action;
+                }
+            }
+        }
+    }
+
+    if !root.menu-visible : Text {
+        x: 132px;
+        y: 1193px;
+        width: parent.width - 264px;
+        text: root.keyboard-visible
+            ? "US / Svenska switches layouts. Swipe to change rows. Hold center to go back."
+            : root.page-label != "" ? "Swipe to change pages. Hold center to go back."
+            : "Hold center to go back.";
+        horizontal-alignment: center;
+        font-size: 34px;
+        color: Ink.secondary;
+    }
+    Rectangle {
+        x: 132px;
+        y: 1251px;
+        width: parent.width - 264px;
+        height: 3px;
+        background: Ink.rule;
+    }
+    TouchFooter {
+        y: 1264px;
+        height: parent.height - self.y;
+        label-size: 39px;
+        zones: [
+            { label: "Previous", enabled: true },
+            { label: "Select", enabled: true },
+            { label: "Next", enabled: true }
+        ];
+    }
+}

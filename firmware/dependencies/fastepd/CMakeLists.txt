@@ -1,0 +1,21 @@
+set(fastepd_src "$ENV{MINTLEY_FASTEPD_DIR}/src")
+if(NOT EXISTS "${fastepd_src}/FastEPD.h")
+    message(FATAL_ERROR "Missing pinned FastEPD. Run firmware/tools/fetch-stock.sh first.")
+endif()
+
+# The upstream C entry point is header-only. Compile exactly the same include
+# list as bindgen, once, in the build tree. No Arduino core or C++ shim.
+set(fastepd_unit "${CMAKE_CURRENT_BINARY_DIR}/fastepd.c")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    configure_file(include/mintley_fastepd.h "${fastepd_unit}" COPYONLY)
+endif()
+idf_component_register(SRCS "${fastepd_unit}"
+                       INCLUDE_DIRS "${fastepd_src}"
+                       REQUIRES driver esp_timer esp_lcd)
+
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    # This revision still uses Arduino spellings in an unrelated M5Paper
+    # branch. Give the compiler and bindgen the same IDF equivalents.
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC
+        pinMode=bbepPinMode digitalWrite=gpio_set_level)
+endif()

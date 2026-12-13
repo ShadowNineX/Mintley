@@ -1,0 +1,283 @@
+import "fonts/AtkinsonHyperlegible-Regular.ttf";
+import "fonts/AtkinsonHyperlegible-Bold.ttf";
+import { Ink, TouchFooter } from "theme.slint";
+import { AppCard, HomeScreen } from "home.slint";
+import { AppTile, AppsScreen } from "apps.slint";
+import { StatusBar } from "status-bar.slint";
+import { Control, KeyRow, WirelessScreen } from "wireless.slint";
+export { Control, KeyRow } from "wireless.slint";
+export { AppCard, AppCardKind } from "home.slint";
+export { AppTile } from "apps.slint";
+
+export enum Surface { timer, home, apps, settings, app }
+export enum FocusStatus { ready, running, paused, complete }
+
+export component FocusPanel inherits Window {
+    in property <FocusStatus> status: FocusStatus.ready;
+    in property <string> digits: "25";
+    in property <float> elapsed: 0;
+    in property <Surface> surface: Surface.timer;
+    in property <int> app-count;
+    in property <bool> home-can-open;
+    in property <bool> app-fullscreen: false;
+    in property <bool> app-has-image: false;
+    in property <string> app-title;
+    in property <string> app-message;
+    in property <string> app-left;
+    in property <string> app-center;
+    in property <string> app-right;
+    in property <string> clock-label: "00:00";
+    in property <int> battery: -1;
+    in property <int> wifi-bars;
+    in property <string> toast-label;
+    in property <length> toast-width;
+    in property <length> toast-height;
+    in property <length> toast-windowed-top;
+    in property <length> toast-fullscreen-top;
+    in property <string> home-status;
+    in property <int> home-focus: 0;
+    in property <[AppCard]> home-entries;
+    in property <string> home-wifi;
+    in property <string> home-bluetooth;
+    in property <[AppTile]> apps-entries;
+    in property <int> apps-focus;
+    in property <int> apps-page;
+    in property <int> apps-pages;
+    in property <string> apps-status;
+    in property <bool> apps-can-open;
+    in property <bool> apps-can-remove;
+    property <string> timer-status: root.status == FocusStatus.running ? "In focus" :
+        root.status == FocusStatus.paused ? "Paused" :
+        root.status == FocusStatus.complete ? "Complete" : "Ready";
+    in property <bool> settings-menu-visible: false;
+    in property <bool> settings-compact: false;
+    in property <bool> keyboard-visible: false;
+    // Keep the non-default key glyphs in a root input property so Slint embeds
+    // them even when the keyboard's accessible description is lowered away.
+    in property <string> keyboard-description: "Svenska adds å, ä, ö. Shift selects Å, Ä, Ö. Symbols include `.";
+    in property <string> network-title;
+    in property <string> network-status;
+    in property <string> network-label;
+    in property <string> network-empty;
+    in property <string> page-label;
+    in property <string> password-mask;
+    in property <int> focused-action: -1;
+    in property <[Control]> network-controls;
+    in property <[Control]> network-entries;
+    in property <[KeyRow]> key-rows;
+
+    width: 1872px;
+    height: 1404px;
+    background: white;
+    default-font-family: "Atkinson Hyperlegible";
+
+    if root.surface == Surface.timer : VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            height: 215px;
+            Text {
+                text: "Focus timer";
+                x: 132px;
+                y: 108px;
+                font-size: 63px;
+                font-weight: 700;
+                color: Ink.strong;
+            }
+            Rectangle {
+                x: 132px;
+                y: parent.height - self.height;
+                width: parent.width - 264px;
+                height: 3px;
+                background: Ink.rule;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 28px;
+                Text {
+                    text: root.timer-status;
+                    font-size: 44px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    color: Ink.secondary;
+                }
+                Text {
+                    text: root.digits;
+                    font-size: 420px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    color: Ink.strong;
+                }
+                Text {
+                    text: "Minutes left";
+                    font-size: 45px;
+                    horizontal-alignment: center;
+                    color: Ink.secondary;
+                }
+                Rectangle {
+                    height: 90px;
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: 48px;
+                        width: 780px;
+                        height: 16px;
+                        background: Ink.rule;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width * root.elapsed;
+                            height: parent.height;
+                            background: Ink.strong;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 168px;
+            Rectangle {
+                x: 132px;
+                y: 0px;
+                width: parent.width - 264px;
+                height: 3px;
+                background: Ink.rule;
+            }
+            TouchFooter {
+                y: 18px;
+                height: parent.height - 18px;
+                zones: [
+                    { label: root.status == FocusStatus.paused ? "Resume" : "Start", enabled: root.status != FocusStatus.running },
+                    { label: "Pause", enabled: root.status == FocusStatus.running },
+                    { label: "Reset", enabled: root.status != FocusStatus.ready }
+                ];
+            }
+        }
+    }
+
+    if root.surface == Surface.timer : Text {
+        y: 1172px;
+        width: parent.width;
+        text: "Double-tap right to go back · Hold center to sleep";
+        horizontal-alignment: center;
+        font-size: 32px;
+        color: Ink.secondary;
+    }
+
+    if root.surface == Surface.settings : WirelessScreen {
+        width: parent.width;
+        height: parent.height;
+        keyboard-visible: root.keyboard-visible;
+        menu-visible: root.settings-menu-visible;
+        compact-rows: root.settings-compact;
+        keyboard-description: root.keyboard-description;
+        screen-title: root.network-title;
+        status: root.network-status;
+        label: root.network-label;
+        empty: root.network-empty;
+        page-label: root.page-label;
+        password-mask: root.password-mask;
+        focused-action: root.focused-action;
+        controls: root.network-controls;
+        entries: root.network-entries;
+        key-rows: root.key-rows;
+    }
+
+    if root.surface == Surface.home : HomeScreen {
+        width: parent.width;
+        height: parent.height;
+        status: root.home-status;
+        focused-action: root.home-focus;
+        entries: root.home-entries;
+        app-count: root.app-count;
+        can-open: root.home-can-open;
+        minutes: root.digits;
+        timer-status: root.timer-status;
+        elapsed: root.elapsed;
+        wifi: root.home-wifi;
+        bluetooth: root.home-bluetooth;
+    }
+
+    if root.surface == Surface.apps : AppsScreen {
+        width: parent.width;
+        height: parent.height;
+        entries: root.apps-entries;
+        focused-action: root.apps-focus;
+        page-number: root.apps-page;
+        page-count: root.apps-pages;
+        status: root.apps-status;
+        can-open: root.apps-can-open;
+        can-remove: root.apps-can-remove;
+    }
+
+    if root.surface == Surface.app : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: white;
+
+        if !root.app-has-image : Text {
+            x: 132px;
+            y: 490px;
+            width: parent.width - 264px;
+            text: root.app-title;
+            overflow: elide;
+            horizontal-alignment: center;
+            font-size: 108px;
+            font-weight: 700;
+            color: Ink.strong;
+        }
+        if !root.app-has-image : Text {
+            x: 132px;
+            y: 645px;
+            width: parent.width - 264px;
+            height: 515px;
+            text: root.app-message;
+            vertical-alignment: top;
+            overflow: elide;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            font-size: 40px;
+            color: Ink.secondary;
+        }
+        if !root.app-fullscreen : TouchFooter {
+            y: 1288px;
+            height: parent.height - self.y;
+            zones: [
+                { label: root.app-left, enabled: true },
+                { label: root.app-center, enabled: true },
+                { label: root.app-right, enabled: true }
+            ];
+        }
+    }
+
+    if root.surface != Surface.app || !root.app-fullscreen : StatusBar {
+        y: 0px;
+        width: parent.width;
+        clock: root.clock-label;
+        battery: root.battery;
+        wifi-bars: root.wifi-bars;
+    }
+
+    if root.toast-label != "" : Rectangle {
+        width: root.toast-width;
+        x: (parent.width - self.width) / 2;
+        y: root.surface == Surface.app && root.app-fullscreen ? root.toast-fullscreen-top : root.toast-windowed-top;
+        height: root.toast-height;
+        border-radius: 12px;
+        background: Ink.strong;
+        Text {
+            x: 32px;
+            width: parent.width - 64px;
+            height: parent.height;
+            text: root.toast-label;
+            color: white;
+            font-size: 37px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

@@ -1,0 +1,16 @@
+/target/
+/.mintley/
+/firmware/.embuild/
+/firmware/target/
+/firmware/.vscode/settings.json
+**/__pycache__/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.der
+*.pfx
+*.bin
+*.elf
+*.img

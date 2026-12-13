@@ -1,0 +1,28 @@
+[package]
+name = "mintley-esp-os"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[features]
+trmnl-x = [
+    "mintley-esp-drivers/trmnl-x",
+    "mintley-trmnl-esp/trmnl-x",
+    "dep:mintley-session",
+    "dep:mintley-settings",
+    "dep:mintley-ui",
+    "dep:mintley-trmnl",
+]
+
+[dependencies]
+esp-idf-sys = "=0.38.1"
+mintley-core = { path = "../core" }
+mintley-drivers = { path = "../../drivers" }
+mintley-esp-drivers = { path = "../../drivers/esp" }
+mintley-trmnl-esp = { path = "../../apps/trmnl/esp" }
+mintley-session = { path = "../session", optional = true }
+mintley-settings = { path = "../../apps/settings", optional = true }
+mintley-ui = { path = "../ui", optional = true }
+mintley-trmnl = { path = "../../apps/trmnl", features = ["presentation"], optional = true }
+
+[workspace]

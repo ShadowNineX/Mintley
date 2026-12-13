@@ -1,0 +1,15 @@
+[package]
+name = "mintley-trmnl-esp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[features]
+trmnl-x = ["mintley-esp-drivers/trmnl-x"]
+
+[dependencies]
+mintley-core = { path = "../../../os/core" }
+mintley-esp-drivers = { path = "../../../drivers/esp" }
+mintley-trmnl = { path = ".." }
+
+[workspace]

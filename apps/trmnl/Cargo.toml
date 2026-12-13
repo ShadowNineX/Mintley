@@ -1,0 +1,17 @@
+[package]
+name = "mintley-trmnl"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+presentation = ["dep:mintley-ui"]
+
+[dependencies]
+embedded-graphics.workspace = true
+mintley-core = { path = "../../os/core" }
+mintley-drivers = { path = "../../drivers" }
+mintley-ui = { path = "../../os/ui", optional = true }
+png = "0.18.1"
+serde_json = "1.0.154"
+tinybmp = "0.7.0"

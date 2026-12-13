@@ -1,0 +1,23 @@
+export global Ink {
+    out property <color> strong: #111111;
+    out property <color> secondary: #555555;
+    out property <color> disabled: #777777;
+    out property <color> rule: #cccccc;
+}
+
+export component TouchFooter inherits Rectangle {
+    in property <[{ label: string, enabled: bool }]> zones;
+    in property <length> label-size: 45px;
+
+    for zone[index] in root.zones : Text {
+        x: index * self.width;
+        width: root.width / 3;
+        height: parent.height;
+        text: zone.label;
+        font-size: root.label-size;
+        font-weight: 700;
+        color: zone.enabled ? Ink.strong : Ink.disabled;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

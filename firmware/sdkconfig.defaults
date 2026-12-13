@@ -1,0 +1,24 @@
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# The main task initializes Wi-Fi and handles firmware console commands.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# The stock N16R8 module uses octal PSRAM. Keep large allocations off internal RAM.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+# NimBLE provides the central scanner and the peripheral advertisement.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+# `/data` uses standard FAT files and long names on the wear-leveled flash volume.
+CONFIG_FATFS_LFN_HEAP=y
+# Run guest apps with the classic interpreter and supply no guest libc.
+CONFIG_WAMR_ENABLE_INTERP=y
+CONFIG_WAMR_INTERP_CLASSIC=y
+# CONFIG_WAMR_ENABLE_AOT is not set
+# CONFIG_WAMR_ENABLE_LIBC_BUILTIN is not set
+# CONFIG_WAMR_ENABLE_LIBC_WASI is not set
+# CONFIG_WAMR_ENABLE_LIB_PTHREAD is not set

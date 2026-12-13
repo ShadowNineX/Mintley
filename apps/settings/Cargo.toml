@@ -1,0 +1,9 @@
+[package]
+name = "mintley-settings"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.95"
+
+[dependencies]
+mintley-core = { path = "../../os/core" }
+mintley-ui = { path = "../../os/ui" }

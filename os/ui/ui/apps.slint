@@ -1,0 +1,96 @@
+import { Ink, TouchFooter } from "theme.slint";
+import { Card } from "home.slint";
+
+export struct AppTile {
+    label: string,
+    system: bool,
+    action: int,
+}
+
+export component AppsScreen inherits Rectangle {
+    in property <[AppTile]> entries;
+    in property <int> focused-action;
+    in property <int> page-number;
+    in property <int> page-count;
+    in property <string> status;
+    in property <bool> can-open;
+    in property <bool> can-remove;
+
+    property <length> margin: 132px;
+    property <length> gutter: 32px;
+    property <length> tile-width: (self.width - 2 * margin - 2 * gutter) / 3;
+    property <length> tile-height: 328px;
+
+    background: white;
+
+    Text {
+        x: root.margin;
+        y: 76px;
+        text: "Apps";
+        font-size: 108px;
+        font-weight: 700;
+        color: Ink.strong;
+    }
+
+    if root.page-count > 1 : Text {
+        x: root.width - root.margin - self.width;
+        y: 131px;
+        text: "Page " + root.page-number + " of " + root.page-count;
+        font-size: 38px;
+        color: Ink.secondary;
+    }
+
+    if root.status != "" || root.page-count > 1 : Text {
+        x: root.margin;
+        y: 212px;
+        width: root.width - 2 * root.margin;
+        text: root.status != "" ? root.status : "Swipe across all three zones to change pages.";
+        font-size: 39px;
+        color: Ink.secondary;
+        overflow: elide;
+    }
+
+    for entry[index] in root.entries : Card {
+        x: root.margin + mod(index, 3) * (root.tile-width + root.gutter);
+        y: 318px + (index < 3 ? 0px : root.tile-height + root.gutter);
+        width: root.tile-width;
+        height: root.tile-height;
+        label: entry.label;
+        selected: entry.action == root.focused-action;
+
+        Text {
+            x: 48px;
+            y: parent.height - 91px;
+            width: parent.width - 96px;
+            text: entry.system ? "System app" : "Installed app";
+            font-size: 36px;
+            color: Ink.secondary;
+        }
+    }
+
+    Text {
+        x: root.margin;
+        y: 1197px;
+        width: root.width - 2 * root.margin;
+        text: root.can-remove ? "Hold center for Home · Hold right to remove" : "Hold center for Home";
+        font-size: 32px;
+        color: Ink.secondary;
+        horizontal-alignment: center;
+    }
+    Rectangle {
+        x: root.margin;
+        y: 1251px;
+        width: parent.width - 2 * root.margin;
+        height: 3px;
+        background: Ink.rule;
+    }
+    TouchFooter {
+        y: 1264px;
+        height: parent.height - self.y;
+        zones: [
+            { label: "Previous", enabled: true },
+            { label: "Open", enabled: root.can-open },
+            { label: "Next", enabled: true }
+        ];
+    }
+}

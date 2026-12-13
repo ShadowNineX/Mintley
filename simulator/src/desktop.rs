@@ -1,0 +1,107 @@
+use std::{
+    error::Error,
+    io,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+use minifb::{ScaleMode, Window, WindowOptions};
+use mintley_core::{navigation::NavigationInput, touch::Gesture};
+use mintley_drivers::display;
+use mintley_session::Session;
+use mintley_ui::Panel;
+
+use crate::{
+    keyboard::Keyboard,
+    peripherals::{FRAME_HEIGHT, PreviewDisplay},
+    target::Target,
+    touchbar::Touchbar,
+};
+
+pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
+    let mut display_driver = PreviewDisplay::new();
+    let mut touchbar = Touchbar::new();
+    let mut presented_size = (0, 0);
+    let monotonic_start = Instant::now();
+    let mut panel = Panel::new(move || monotonic_start.elapsed())
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let mut session = Session::default();
+    let mut last_gesture = None;
+    let mut title = target.title(last_gesture, session.is_asleep());
+    let (width, height) = (display::WIDTH as usize, FRAME_HEIGHT as usize);
+    #[cfg(windows)]
+    let (width, height) = crate::windows::initial_preview_size(width, height);
+    #[cfg(not(windows))]
+    let (width, height) = (width / 2, height / 2);
+    let mut window = Window::new(
+        &title,
+        width,
+        height,
+        WindowOptions {
+            resize: true,
+            scale_mode: ScaleMode::AspectRatioStretch,
+            ..WindowOptions::default()
+        },
+    )?;
+    let keyboard = Keyboard::default();
+    window.set_input_callback(Box::new(keyboard.clone()));
+    window.set_target_fps(60);
+
+    'window: while window.is_open() {
+        let size = window.get_size();
+        let elapsed = monotonic_start.elapsed();
+        let now = now_ms()?;
+        target.poll(&mut session, now, elapsed)?;
+        let focused = window.is_active();
+        for gesture in touchbar.poll(&window, &keyboard, focused, elapsed.as_millis() as u64) {
+            last_gesture = Some(gesture);
+            let effect = session.gesture(gesture);
+            if !target.apply(&mut session, now, effect)? {
+                break 'window;
+            }
+        }
+        while let Some(input) = keyboard.next(focused) {
+            match input {
+                NavigationInput::Touch(zone) => last_gesture = Some(Gesture::Tap(zone)),
+                NavigationInput::Sleep => last_gesture = None,
+                _ => {}
+            }
+            let effect = session.input(input);
+            if !target.apply(&mut session, now, effect)? {
+                break 'window;
+            }
+        }
+        keyboard.set_typing(session.typing());
+        let new_title = target.title(last_gesture, session.is_asleep());
+        if new_title != title {
+            window.set_title(&new_title);
+            title = new_title;
+        }
+        // Keep polling the e-paper waveform even when the OS has nothing to draw.
+        let changed = match session.next_frame(elapsed) {
+            Some(frame) => {
+                panel.set_status(frame.status);
+                panel.set_toast(frame.toast);
+                panel.present(&mut display_driver, Some(frame.screen), frame.scene_changed)?
+            }
+            None => panel.present(&mut display_driver, None, false)?,
+        };
+        if size.0 > 0 && size.1 > 0 && (changed || presented_size != size) {
+            window.update_with_buffer(
+                display_driver.pixels(),
+                display::WIDTH as usize,
+                FRAME_HEIGHT as usize,
+            )?;
+            presented_size = size;
+        } else {
+            window.update();
+        }
+    }
+    Ok(())
+}
+
+fn now_ms() -> io::Result<u64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    u64::try_from(elapsed.as_millis()).map_err(io::Error::other)
+}

@@ -1,0 +1,203 @@
+import { Ink, TouchFooter } from "theme.slint";
+export enum AppCardKind { timer, settings, trmnl, apps }
+export struct AppCard { label: string, kind: AppCardKind, action: int }
+
+export component Card inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+
+    border-radius: 16px;
+    border-width: selected ? 6px : 3px;
+    border-color: selected ? Ink.strong : Ink.rule;
+    background: selected ? #eeeeee : white;
+    accessible-role: button;
+    accessible-label: root.label;
+
+    Text {
+        x: 48px;
+        y: 38px;
+        width: parent.width - 96px;
+        font-size: 53px;
+        font-weight: 700;
+        color: Ink.strong;
+        text: root.label;
+        overflow: elide;
+    }
+    @children
+}
+
+component RadioSummary inherits Rectangle {
+    in property <string> label;
+    in property <string> status;
+    height: 116px;
+
+    Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        font-size: 35px;
+        color: Ink.secondary;
+        text: root.label;
+    }
+    Text {
+        x: 0px;
+        y: 44px;
+        width: parent.width;
+        font-size: 41px;
+        font-weight: 700;
+        color: Ink.strong;
+        text: root.status;
+        overflow: elide;
+    }
+}
+
+export component HomeScreen inherits Rectangle {
+    in property <string> status;
+    in property <int> focused-action;
+    in property <[AppCard]> entries;
+    in property <int> app-count;
+    in property <bool> can-open;
+    in property <string> minutes;
+    in property <string> timer-status;
+    in property <float> elapsed;
+    in property <string> wifi;
+    in property <string> bluetooth;
+
+    property <length> margin: 132px;
+    property <length> gutter: 32px;
+    property <length> main-width: 956px;
+    property <length> cards-top: 318px;
+    property <length> cards-height: 836px;
+
+    background: white;
+    Text {
+        x: root.margin;
+        y: 76px;
+        font-size: 108px;
+        font-weight: 700;
+        color: Ink.strong;
+        text: "Home";
+    }
+    Text {
+        x: root.margin;
+        y: 212px;
+        width: parent.width - 2 * root.margin;
+        font-size: 39px;
+        color: Ink.secondary;
+        text: root.status;
+        overflow: elide;
+    }
+
+    for entry in root.entries : Rectangle {
+        property <bool> timer: entry.kind == AppCardKind.timer;
+        property <bool> settings: entry.kind == AppCardKind.settings;
+        property <bool> trmnl: entry.kind == AppCardKind.trmnl;
+        property <bool> apps: entry.kind == AppCardKind.apps;
+        property <bool> selected: entry.action == root.focused-action;
+        x: timer ? root.margin : root.margin + root.main-width + root.gutter;
+        y: root.cards-top + (trmnl ? 347px : apps ? 573px : 0px);
+        width: timer ? root.main-width : root.width - self.x - root.margin;
+        height: timer ? root.cards-height : settings ? 323px : trmnl ? 202px : 263px;
+
+        Card {
+            width: parent.width;
+            height: parent.height;
+            label: entry.label;
+            selected: parent.selected;
+
+            if timer : Rectangle {
+                x: 48px;
+                y: 185px;
+                width: parent.width - 96px;
+                height: 572px;
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    font-size: 311px;
+                    font-weight: 700;
+                    color: Ink.strong;
+                    text: root.minutes;
+                }
+                Text {
+                    x: 0px;
+                    y: 365px;
+                    font-size: 45px;
+                    color: Ink.secondary;
+                    text: "Minutes left";
+                }
+                Rectangle {
+                    x: 0px;
+                    y: 478px;
+                    width: parent.width;
+                    height: 12px;
+                    background: Ink.rule;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * root.elapsed;
+                        height: parent.height;
+                        background: Ink.strong;
+                    }
+                }
+                Text {
+                    x: 0px;
+                    y: 520px;
+                    font-size: 42px;
+                    font-weight: 700;
+                    color: Ink.strong;
+                    text: root.timer-status;
+                }
+            }
+            if settings : Rectangle {
+                x: 48px;
+                y: 104px;
+                width: parent.width - 96px;
+                height: parent.height - self.y;
+                RadioSummary { y: 0px; label: "Wi-Fi"; status: root.wifi; }
+                Rectangle {
+                    y: 96px;
+                    height: 3px;
+                    background: Ink.rule;
+                }
+                RadioSummary {
+                    y: 107px;
+                    label: "Bluetooth";
+                    status: root.bluetooth;
+                }
+            }
+            if apps : Text {
+                x: 48px;
+                y: 123px;
+                width: parent.width - 96px;
+                text: "Browse all " + root.app-count + " apps";
+                font-size: 36px;
+                color: Ink.secondary;
+            }
+            if trmnl : Text {
+                x: 48px;
+                y: 123px;
+                width: parent.width - 96px;
+                text: "Playlist";
+                font-size: 36px;
+                color: Ink.secondary;
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.margin;
+        y: 1251px;
+        width: parent.width - 2 * root.margin;
+        height: 3px;
+        background: Ink.rule;
+    }
+    TouchFooter {
+        y: 1264px;
+        height: parent.height - self.y;
+        zones: [
+            { label: "Previous", enabled: true },
+            { label: "Open", enabled: root.can-open },
+            { label: "Next", enabled: true }
+        ];
+    }
+}

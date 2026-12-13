@@ -1,0 +1,33 @@
+[package]
+name = "mintley-esp32s3"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[features]
+trmnl-x = ["mintley-esp-os/trmnl-x", "mintley-esp-drivers/trmnl-x"]
+
+[dependencies]
+esp-idf-sys = "=0.38.1"
+mintley-esp-drivers = { path = "../drivers/esp" }
+mintley-esp-os = { path = "../os/esp" }
+
+[build-dependencies]
+embuild = { version = "0.33.7", features = ["espidf"] }
+
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["dependencies/wamr"]
+bindings_header = "dependencies/wamr/include/mintley_wasm.h"
+bindings_module = "wamr"
+
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["dependencies/wolfssh"]
+bindings_header = "dependencies/wolfssh/include/mintley_ssh.h"
+bindings_module = "wolf"
+
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["dependencies/breezybox"]
+bindings_header = "dependencies/breezybox/include/mintley_shell.h"
+
+[profile.release]
+opt-level = "s"
