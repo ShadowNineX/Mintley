@@ -2,29 +2,9 @@ use crate::ui::{Control, SettingsView};
 
 use super::{
     APP_SETTINGS, BACK, BLE, DISCONNECT, FIRST_RESULT, FORGET, NEXT, PAGE_SIZE, POWER, PREVIOUS,
-    Phase, Radio, SCAN, SYSTEM, Settings, WIFI,
+    Phase, Radio, SCAN, STORAGE, SYSTEM, Settings, WIFI,
 };
 use crate::os::apps::AppId;
-use crate::os::resources::{Capacity, Resources};
-
-fn resource_summary(resources: Resources) -> String {
-    fn amount(Capacity { free, total }: Capacity) -> String {
-        if total == 0 || free > total {
-            return "—".into();
-        }
-        if total < 1024 * 1024 {
-            return format!("{}/{} KiB", free / 1024, total / 1024);
-        }
-        let mib = |bytes: u64| bytes as f32 / (1024.0 * 1024.0);
-        format!("{:.1}/{:.1} MiB", mib(free), mib(total))
-    }
-    format!(
-        "Free    RAM {}    PSRAM {}    Storage {}",
-        amount(resources.ram),
-        amount(resources.psram),
-        amount(resources.storage)
-    )
-}
 
 impl Settings {
     pub(super) fn menu_controls(&self) -> Vec<Control> {
@@ -42,6 +22,12 @@ impl Settings {
                 self.available,
             ))
         }));
+        controls.push(control(
+            STORAGE,
+            "Storage & memory",
+            &self.storage_summary(),
+            self.available,
+        ));
         if self.flash_mode {
             controls.push(control(SYSTEM, "System", "Enter flash mode", true));
         }
@@ -56,11 +42,6 @@ impl Settings {
         if self.in_menu {
             return SettingsView {
                 title: "Settings".into(),
-                status: self
-                    .resources
-                    .map(resource_summary)
-                    .unwrap_or_default()
-                    .into(),
                 menu: true,
                 focus: self.focus,
                 controls: self.menu_controls(),

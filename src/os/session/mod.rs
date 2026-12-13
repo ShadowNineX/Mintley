@@ -63,6 +63,7 @@ enum Layer {
     #[default]
     Foreground,
     Settings,
+    Storage,
     TrmnlSettings,
     ConfirmFlash,
     FlashMode,
@@ -90,7 +91,7 @@ impl Session {
     pub fn navigating(&self) -> bool {
         !self.asleep
             && match self.layer {
-                Layer::Settings | Layer::TrmnlSettings => true,
+                Layer::Settings | Layer::TrmnlSettings | Layer::Storage => true,
                 Layer::Foreground => matches!(self.scene, Scene::Home | Scene::Apps),
                 Layer::ConfirmFlash | Layer::FlashMode => false,
             }
@@ -114,8 +115,12 @@ impl Session {
         self.layer == Layer::Settings && self.settings.typing()
     }
 
+    fn shows_resources(&self) -> bool {
+        self.layer == Layer::Storage || (self.layer == Layer::Settings && self.settings.at_root())
+    }
+
     pub fn take_resource_request(&mut self) -> bool {
-        let visible = !self.asleep && self.layer == Layer::Settings && self.settings.at_root();
+        let visible = !self.asleep && self.shows_resources();
         let request = visible && !self.requested_resources;
         self.requested_resources = visible;
         request
@@ -124,7 +129,7 @@ impl Session {
     pub fn resources(&mut self, snapshot: crate::os::resources::Resources) {
         if self.settings.resources != Some(snapshot) {
             self.settings.resources = Some(snapshot);
-            self.dirty |= self.layer == Layer::Settings && self.settings.at_root();
+            self.dirty |= self.shows_resources();
         }
     }
 

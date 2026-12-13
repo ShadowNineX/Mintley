@@ -55,7 +55,7 @@ The ESP32-S3 runs the timer, gesture actions, and persistence under ESP-IDF and 
 
 ### Wi-Fi and Bluetooth LE
 
-**Settings** shows free and total RAM, PSRAM and storage each time it opens. The [device services](docs/services.md) read the X or the emulated ESP. Mintley remembers the last working Wi-Fi network in unencrypted device storage. Use **Forget saved network** or [`wifi forget`](docs/filesystem.md#wi-fi-and-bluetooth-le) to remove it.
+**Settings → Storage & memory** shows how much space apps and files use, plus separate meters for internal RAM and PSRAM. Tap center to refresh the readings or left to return. The [device services](docs/services.md) read the X or the emulated ESP. Mintley remembers the last working Wi-Fi network in unencrypted device storage. Use **Forget saved network** or [`wifi forget`](docs/filesystem.md#wi-fi-and-bluetooth-le) to remove it.
 
 Start `cargo run --locked`, then open **Settings** from Home or press `N`. Pick **Wi-Fi** or **Bluetooth LE**, choose **Scan**, and select a result to connect. Use **Disconnect** to end that connection. Each radio has its own persistent power switch. From **Scan**, tap left to select the switch, then center to toggle it. Enabling a radio allows it to start on demand. Stop SSH and finish transfers before turning Wi-Fi off.
 

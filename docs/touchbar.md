@@ -44,7 +44,8 @@ Tap and release. On Home, in Apps and in Settings, each side release moves one s
 | Apps hold | Previous card | Return to Home | Ask to remove the selected user app |
 | Removal prompt tap | Cancel | Confirm removal | No action |
 | Guest app tap | Return to Apps | No action | No action |
-| TRMNL player tap | Return to launcher | Next slide | Playlist settings |
+| TRMNL player tap | Return to launcher | Next slide, Retry, Configure or Connect to Wi-Fi | Playlist settings and [Cloud actions](trmnl.md#use-trmnl-cloud-special-functions) |
+| Storage & memory tap | Back to Settings | Refresh readings | No action |
 | Settings tap | Previous item | Select item | Next item |
 | Settings hold | Previous row or page | Back one level | Next row or page |
 | Password keyboard tap | Previous key | No action | Next key |

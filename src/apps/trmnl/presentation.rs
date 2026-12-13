@@ -4,6 +4,7 @@ use settings::SettingsPage;
 use crate::apps::trmnl::{
     Frame,
     account::DeviceInfo,
+    special::Special,
     wire::{AccountStatus, CLOSE, NEXT, OPEN, Pairing, Report, Source, Status},
 };
 use crate::ui::AppView;
@@ -20,6 +21,7 @@ pub enum Navigation {
     Back,
     Settings,
     ConnectWifi,
+    Special(Special),
     Command(String),
 }
 
@@ -42,6 +44,7 @@ pub struct Trmnl {
     page: SettingsPage,
     focus: usize,
     menu_focus: usize,
+    player_settings: bool,
 }
 
 impl Trmnl {
@@ -50,7 +53,16 @@ impl Trmnl {
     }
 
     pub fn fullscreen(&self) -> bool {
-        self.fullscreen && !self.needs_wifi()
+        self.fullscreen
+            && !self.needs_wifi()
+            && !matches!(
+                self.status,
+                Status::Setup
+                    | Status::Unlinked
+                    | Status::Offline
+                    | Status::Invalid
+                    | Status::ActionFailed
+            )
     }
 
     fn needs_wifi(&self) -> bool {
@@ -113,7 +125,11 @@ impl Trmnl {
                 mac,
                 friendly_id,
             } => {
-                if self.page == SettingsPage::Pairing && self.mac.is_none() && mac.is_some() {
+                if self.page == SettingsPage::Pairing
+                    && self.mac.is_none()
+                    && mac.is_some()
+                    && state == Pairing::Ready
+                {
                     self.focus = 1;
                 }
                 self.pairing = state;
@@ -154,6 +170,9 @@ impl Trmnl {
             Shortcut::Select | Shortcut::Touch(Zone::Center) if self.needs_wifi() => {
                 Navigation::ConnectWifi
             }
+            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.status == Status::Setup => {
+                Navigation::Settings
+            }
             Shortcut::Select | Shortcut::Touch(Zone::Center) => Navigation::Command(NEXT.into()),
             _ => Navigation::None,
         }
@@ -164,10 +183,24 @@ impl Trmnl {
     }
 
     pub fn view(&self, back: &'static str) -> AppView<'_> {
+        let notice = matches!(
+            self.status,
+            Status::Identified
+                | Status::SendRequested
+                | Status::ActionFailed
+                | Status::Unlinked
+                | Status::Setup
+        );
         AppView {
-            title: "TRMNL".into(),
+            title: if self.status == Status::Identified && self.friendly_id.is_some() {
+                self.friendly_id.as_deref().unwrap_or("TRMNL").into()
+            } else {
+                "TRMNL".into()
+            },
             message: if self.needs_wifi() {
                 "Connect to Wi-Fi to load your playlist."
+            } else if self.status == Status::Identified && self.friendly_id.is_none() {
+                "Friendly ID unavailable."
             } else if self.source == Source::Cloud && self.status == Status::Setup {
                 "Open Settings to pair this player with TRMNL."
             } else {
@@ -176,12 +209,17 @@ impl Trmnl {
             bitmap: self
                 .frame
                 .as_ref()
+                .filter(|_| !notice)
                 .map(|frame| frame.bitmap().rotated(self.rotation)),
             fullscreen: self.fullscreen(),
             controls: [
                 back,
                 if self.needs_wifi() {
                     "Connect to Wi-Fi"
+                } else if self.status == Status::Setup {
+                    "Configure"
+                } else if matches!(self.status, Status::Offline | Status::Invalid) {
+                    "Retry"
                 } else {
                     "Next"
                 },

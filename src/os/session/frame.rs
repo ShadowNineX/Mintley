@@ -41,6 +41,7 @@ impl Session {
                 }
                 Screen::Settings(view)
             }
+            Layer::Storage => Screen::Settings(self.settings.storage_view()),
             Layer::ConfirmFlash => Screen::App(AppView {
                 title: "Enter flash mode?".into(),
                 message: "Mintley will restart into the USB bootloader. Your files stay on the device.",

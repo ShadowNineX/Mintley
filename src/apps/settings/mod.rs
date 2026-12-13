@@ -1,4 +1,5 @@
 mod password;
+mod storage;
 #[cfg(test)]
 #[path = "../../../tests/apps/settings.rs"]
 mod tests;
@@ -22,6 +23,7 @@ const SYSTEM: i32 = 7;
 const POWER: i32 = 8;
 const FORGET: i32 = 9;
 const FIRST_RESULT: i32 = 10;
+const STORAGE: i32 = 100;
 const APP_SETTINGS: i32 = 200;
 
 pub struct Settings {
@@ -63,6 +65,7 @@ pub enum Navigation {
     None,
     Back,
     ConfirmFlash,
+    Storage,
     Open(AppId),
     Command(Command),
 }
@@ -81,6 +84,9 @@ impl Settings {
             }
             if self.flash_mode && self.focus == SYSTEM && input.activates() {
                 return Navigation::ConfirmFlash;
+            }
+            if self.focus == STORAGE && input.activates() {
+                return Navigation::Storage;
             }
             if input.activates()
                 && let Some(app) = self.selected_app_settings()
@@ -352,7 +358,7 @@ impl Settings {
         self.focus = action;
         let command = match action {
             BACK => self.back(),
-            SYSTEM => None,
+            SYSTEM | STORAGE => None,
             WIFI | BLE => {
                 self.radio = if action == WIFI {
                     Radio::Wifi

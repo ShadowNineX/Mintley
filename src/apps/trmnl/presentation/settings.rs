@@ -1,7 +1,8 @@
 use super::{Navigation, Shortcut, Trmnl};
 use crate::apps::trmnl::{
     account::{REFRESH_PRESETS, interval_label},
-    wire::{AccountStatus, Pairing, READ_SETTINGS, Source},
+    special::Special,
+    wire::{AccountStatus, Pairing, READ_SETTINGS, Source, Status},
 };
 use crate::os::{display::Rotation, touch::Zone};
 use crate::ui::{Control, SettingsView};
@@ -14,6 +15,8 @@ pub(super) enum SettingsPage {
     Refresh,
     ImageRotation,
     Pairing,
+    Special,
+    ConfirmEmail,
     Device,
 }
 
@@ -26,6 +29,7 @@ enum Action {
     Background,
     Rotate(Rotation),
     Pair,
+    Special(Special),
     ConnectWifi,
 }
 
@@ -59,7 +63,8 @@ impl Row {
 }
 
 impl Trmnl {
-    pub fn open_settings(&mut self) -> String {
+    pub fn open_settings(&mut self, from_player: bool) -> String {
+        self.player_settings = from_player;
         self.page = SettingsPage::Menu;
         self.focus = 1;
         self.account = AccountStatus::Loading;
@@ -113,7 +118,9 @@ impl Trmnl {
         };
         let command = match action {
             Action::Open(page) => {
-                self.menu_focus = self.focus;
+                if self.page == SettingsPage::Menu {
+                    self.menu_focus = self.focus;
+                }
                 self.page = page;
                 let rows = self.rows();
                 self.focus = rows
@@ -122,6 +129,10 @@ impl Trmnl {
                     .or_else(|| rows.iter().position(|row| row.action.is_some()))
                     .map_or(0, |index| index + 1);
                 match page {
+                    SettingsPage::ConfirmEmail => {
+                        self.focus = 0;
+                        return Navigation::None;
+                    }
                     SettingsPage::Pairing => "^identity\n".into(),
                     SettingsPage::Refresh if self.source == Source::Cloud && self.wifi_online => {
                         self.account = AccountStatus::Loading;
@@ -141,6 +152,10 @@ impl Trmnl {
             Action::Background => format!("^background {}\n", u8::from(!self.background)),
             Action::Rotate(rotation) => format!("^rotate {}\n", rotation.degrees()),
             Action::ConnectWifi => return Navigation::ConnectWifi,
+            Action::Special(action) => {
+                self.status = Status::Syncing;
+                return Navigation::Special(action);
+            }
             Action::Pair => {
                 self.pairing = Pairing::Connecting;
                 self.focus = 0;
@@ -151,6 +166,11 @@ impl Trmnl {
     }
 
     fn back(&mut self) -> Navigation {
+        if self.page == SettingsPage::ConfirmEmail {
+            self.page = SettingsPage::Special;
+            self.focus = self.rows().len();
+            return Navigation::None;
+        }
         if self.page == SettingsPage::Menu {
             self.focus = 0;
             return Navigation::Back;
@@ -174,6 +194,16 @@ impl Trmnl {
             Source::Local => self.local_seconds,
             Source::Cloud => self.device.as_ref().map(|device| device.refresh_seconds),
             Source::Custom => None,
+        }
+    }
+
+    fn pairing_label(&self) -> &'static str {
+        if self.status == Status::Unlinked {
+            "Finish setup on TRMNL"
+        } else if self.friendly_id.is_some() {
+            "Paired"
+        } else {
+            "Device key saved"
         }
     }
 
@@ -210,7 +240,22 @@ impl Trmnl {
                     ),
                 ];
                 if self.source == Source::Cloud {
-                    rows.push(Row::new("Pair with TRMNL", "", Open(SettingsPage::Pairing)));
+                    rows.push(if self.pairing == Pairing::Linked {
+                        Row::new(
+                            "Device pairing",
+                            self.pairing_label(),
+                            Open(SettingsPage::Pairing),
+                        )
+                    } else {
+                        Row::new("Pair with TRMNL", "", Open(SettingsPage::Pairing))
+                    });
+                    if self.player_settings && self.pairing == Pairing::Linked {
+                        rows.push(Row::new(
+                            "Special functions",
+                            "Identify and more",
+                            Open(SettingsPage::Special),
+                        ));
+                    }
                 }
                 rows.push(Row::new(
                     "Device information",
@@ -254,8 +299,40 @@ impl Trmnl {
                     )
                 })
                 .collect(),
+            SettingsPage::Special | SettingsPage::ConfirmEmail
+                if self.source != Source::Cloud || self.pairing != Pairing::Linked =>
+            {
+                Vec::new()
+            }
+            SettingsPage::Special | SettingsPage::ConfirmEmail if !self.wifi_online => {
+                vec![connect()]
+            }
+            SettingsPage::Special => Special::ALL
+                .into_iter()
+                .map(|action| {
+                    let detail = match action {
+                        Special::Identify => "Show Friendly ID",
+                        Special::RestartPlaylist => "Start from the first screen",
+                        Special::GuestMode => "Use website preferences",
+                        Special::SendToMe => "Email this screen",
+                    };
+                    let select = if action == Special::SendToMe {
+                        Open(SettingsPage::ConfirmEmail)
+                    } else {
+                        Action::Special(action)
+                    };
+                    Row::new(action.label(), detail, select)
+                })
+                .collect(),
+            SettingsPage::ConfirmEmail => vec![Row::new(
+                "Send email",
+                "",
+                Action::Special(Special::SendToMe),
+            )],
             SettingsPage::Pairing => vec![
-                if !self.wifi_online {
+                if self.pairing == Pairing::Linked {
+                    Row::new("Device status", self.pairing_label(), None)
+                } else if !self.wifi_online {
                     connect()
                 } else {
                     Row::new(
@@ -310,10 +387,36 @@ impl Trmnl {
             SettingsPage::Source => ("Playlist source", "Sources"),
             SettingsPage::Refresh => ("Refresh rate", "Intervals"),
             SettingsPage::ImageRotation => ("Image rotation", "Angle"),
+            SettingsPage::Pairing if self.pairing == Pairing::Linked => {
+                ("Device pairing", "TRMNL Cloud")
+            }
             SettingsPage::Pairing => ("Pair with TRMNL", "Device registration"),
+            SettingsPage::Special => ("Special functions", "TRMNL Cloud"),
+            SettingsPage::ConfirmEmail => ("Send to me", "Confirm"),
             SettingsPage::Device => ("Device information", "TRMNL account"),
         };
         let (status, empty) = match (self.page, self.source, self.account) {
+            (SettingsPage::Pairing, _, _) if self.pairing == Pairing::Linked => (
+                if self.status == Status::Unlinked {
+                    "Add this Friendly ID to your TRMNL account."
+                } else if !self.wifi_online {
+                    "Pairing saved. Connect to Wi-Fi to sync your playlist."
+                } else {
+                    "Pairing saved on this device."
+                },
+                "",
+            ),
+            (SettingsPage::Special | SettingsPage::ConfirmEmail, _, _) if !self.wifi_online => {
+                ("Connect to Wi-Fi to use TRMNL Cloud.", "")
+            }
+            (SettingsPage::Special, _, _) => (
+                "Choose an action for this device.",
+                "Pair with TRMNL first.",
+            ),
+            (SettingsPage::ConfirmEmail, _, _) => (
+                "Email the current screen to your TRMNL account address?",
+                "Pair with TRMNL first.",
+            ),
             (SettingsPage::Pairing, _, _) if !self.wifi_online => {
                 ("Connect to Wi-Fi to pair with the website.", "")
             }
@@ -342,9 +445,10 @@ impl Trmnl {
                 "",
                 "Device information is available with optional TRMNL Cloud account sync.",
             ),
-            (_, Source::Cloud, AccountStatus::Setup) => {
-                ("Cloud account sync needs an account key and device ID.", "")
-            }
+            (SettingsPage::Refresh, Source::Cloud, AccountStatus::Setup) => (
+                "Change the interval on TRMNL or enable optional account sync.",
+                "",
+            ),
             (_, _, AccountStatus::Loading) => ("Loading…", ""),
             (_, _, AccountStatus::Saved) => ("Saved", ""),
             (_, _, AccountStatus::Offline) => ("Connect to Wi-Fi to sync with TRMNL.", ""),
@@ -371,10 +475,10 @@ impl Trmnl {
             compact: true,
             focus: self.focus as i32,
             controls: vec![Control {
-                label: if self.page == SettingsPage::Menu {
-                    back_label
-                } else {
-                    "Back to TRMNL"
+                label: match self.page {
+                    SettingsPage::Menu => back_label,
+                    SettingsPage::ConfirmEmail => "Cancel",
+                    _ => "Back to TRMNL",
                 }
                 .into(),
                 enabled: true,

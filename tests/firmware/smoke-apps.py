@@ -569,6 +569,15 @@ async def smoke_trmnl():
             await console.expect("MINTLEY TRMNL IMAGE-ROTATION 270")
             await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
             await console.expect("MINTLEY TRMNL STATE current")
+            # Opening Cloud settings restores the link before the pairing page
+            # opens. This boot deliberately has no internet connection.
+            await console.send("^source cloud")
+            await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
+            await console.expect("MINTLEY TRMNL PREFERENCES cloud 1800 1")
+            await console.send("^pair")
+            await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
+            await console.send("^special identify")
+            await console.expect("MINTLEY TRMNL STATE action-failed")
     print("TRMNL local files, scheduled holds, image reuse, background refresh after wake, and persisted display settings passed.")
 
 

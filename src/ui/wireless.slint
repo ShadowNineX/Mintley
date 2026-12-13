@@ -126,7 +126,7 @@ export component WirelessScreen inherits Rectangle {
     }
     Rectangle {
         x: 132px;
-        y: 249px;
+        y: root.menu-visible ? 198px : 249px;
         width: parent.width - 264px;
         height: 3px;
         background: Ink.rule;
@@ -134,9 +134,9 @@ export component WirelessScreen inherits Rectangle {
 
     if !root.keyboard-visible : VerticalLayout {
         x: 132px;
-        y: 287px;
+        y: root.menu-visible ? 221px : 287px;
         width: parent.width - 264px;
-        height: 900px;
+        height: root.menu-visible ? 970px : 900px;
         alignment: start;
         spacing: 0px;
 

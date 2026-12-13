@@ -272,23 +272,37 @@ fn panel_renders_focus_and_keyboard_text() {
     };
     panel.render_settings(&mut menu, view).unwrap();
     let frame = menu.capture.unwrap();
-    // All three measurements fit the header with room before the elision boundary.
-    let header = &frame[175 * WIDTH as usize..238 * WIDTH as usize];
-    let right = header
-        .as_chunks::<{ WIDTH as usize }>()
-        .0
-        .iter()
-        .filter_map(|line| line.iter().rposition(|&pixel| pixel < 144))
-        .max()
-        .unwrap();
-    assert!(
-        (1050..1700).contains(&right),
-        "resource header ends at {right}"
-    );
     let row = &frame[320 * WIDTH as usize..321 * WIDTH as usize];
     assert!(row[136] < 48);
     assert!(row[930..942].iter().all(|&pixel| pixel > 160));
 
+    let _ = session.input(NavigationInput::Move(3));
+    let _ = session.input(NavigationInput::Select);
+    let mintley::ui::Screen::Settings(detail) = session.next_frame(Duration::ZERO).unwrap().screen
+    else {
+        panic!()
+    };
+    let mut storage = PanelProbe {
+        capture: Some(vec![255; (WIDTH * HEIGHT) as usize]),
+        ..PanelProbe::default()
+    };
+    panel.render_settings(&mut storage, detail).unwrap();
+    let pixels = storage.capture.unwrap();
+    if std::env::var_os("MINTLEY_CAPTURE_STORAGE").is_some() {
+        for (name, data) in [("settings", &frame), ("storage", &pixels)] {
+            let output = std::fs::File::create(format!("target/{name}.png")).unwrap();
+            let mut png = png::Encoder::new(output, WIDTH, HEIGHT);
+            png.set_color(png::ColorType::Grayscale);
+            png.write_header().unwrap().write_image_data(data).unwrap();
+        }
+    }
+
+    for (y, used_width) in [(460, 536), (788, 804), (1097, 603)] {
+        let start = y * WIDTH as usize + 132;
+        assert!(pixels[start + 25] < 48);
+        assert!(pixels[start + used_width - 25] < 48);
+        assert!((190..240).contains(&pixels[start + used_width + 25]));
+    }
     let mut render_indicators = |percent, online, rssi| {
         panel.set_status(DeviceStatus::at(0, 0, Some(percent), online).with_wifi_rssi(rssi));
         let mut probe = PanelProbe::default();

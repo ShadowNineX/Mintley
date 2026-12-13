@@ -13,6 +13,7 @@ use mintley::apps::trmnl::{
     account::{DeviceInfo, refresh_patch},
     check_in::device_readings,
     setup::{self, DeviceLink, SETUP_URL, SetupError},
+    special::Special,
     wire::{AccountStatus, PLAYLIST_DIRECTORY, Pairing, Source, Status},
 };
 use mintley::os::{background::ServiceContext, display::Rotation, filesystem};
@@ -51,6 +52,7 @@ enum Command {
     Token(CString),
     Identity,
     Pair,
+    Special(Special),
     Account(u64, CString),
     Server(String),
 }
@@ -159,6 +161,7 @@ fn parse_command(line: &[u8]) -> Option<Command> {
         ("device-token", token) => Some(Command::Token(setup::device_token(token)?)),
         ("identity", "") => Some(Command::Identity),
         ("pair", "") => Some(Command::Pair),
+        ("special", name) => Some(Command::Special(Special::parse(name)?)),
         ("account", args) => {
             let (id, token) = args.split_once(' ')?;
             let id = id.parse::<u64>().ok().filter(|&value| value > 0)?;
@@ -175,6 +178,7 @@ struct Player {
     next: Schedule,
     last: Option<Vec<u8>>,
     last_filename: Option<String>,
+    temporary_screen: bool,
     local_index: usize,
     identity: Identity,
     account: Option<(u64, CString)>,
@@ -190,6 +194,7 @@ impl Player {
         let mut next = Schedule::default();
         let mut last = None;
         if preferences.source == Source::Cloud
+            && identity.link.is_some()
             && let Ok(path) = filesystem::path(CACHE)
             && let Ok(cache) = read_limited(&path, CACHE_HEADER + CACHE_LIMIT)
             && let Some((&1, cache)) = cache.split_first()
@@ -210,6 +215,7 @@ impl Player {
             next,
             last,
             last_filename: None,
+            temporary_screen: false,
             local_index: 0,
             identity,
             account: None,
@@ -238,7 +244,7 @@ impl Player {
                 self.handle(command);
             }
             if self.can_refresh() && self.next.is_due(now_ms()) {
-                self.refresh();
+                self.refresh(None);
             }
         }
     }
@@ -331,15 +337,16 @@ impl Player {
                 });
                 self.report_pairing(state);
             }
-            Command::Identity => {
-                let state = if self.identity.mac.is_none() || self.identity.store_unavailable() {
-                    Pairing::Unavailable
-                } else if self.identity.link.is_some() {
-                    Pairing::Linked
+            Command::Identity => self.report_identity(),
+            Command::Special(action) => {
+                // This resumes playback from the player's menu. A scheduled
+                // retry must never repeat an email or other one-shot action.
+                self.active = true;
+                if self.preferences.source == Source::Cloud && self.can_refresh() {
+                    self.refresh(Some(action));
                 } else {
-                    Pairing::Ready
-                };
-                self.report_pairing(state);
+                    report(Status::ActionFailed);
+                }
             }
             Command::Pair => self.pair(),
             Command::Account(id, token) => self.account = Some((id, token)),
@@ -389,6 +396,10 @@ impl Player {
     }
 
     fn pair(&mut self) {
+        if self.identity.link.is_some() {
+            self.report_identity();
+            return;
+        }
         if self.preferences.source != Source::Cloud {
             self.report_pairing(Pairing::Unavailable);
             return;
@@ -431,6 +442,16 @@ impl Player {
         self.report_pairing(state);
     }
 
+    fn report_identity(&self) {
+        self.report_pairing(if self.identity.link.is_some() {
+            Pairing::Linked
+        } else if self.identity.mac.is_none() || self.identity.store_unavailable() {
+            Pairing::Unavailable
+        } else {
+            Pairing::Ready
+        });
+    }
+
     fn report_pairing(&self, state: Pairing) {
         let friendly_id = self
             .identity
@@ -458,6 +479,9 @@ impl Player {
     }
 
     fn report_preferences(&self) {
+        if self.preferences.source == Source::Cloud {
+            self.report_identity();
+        }
         crate::report!(
             "MINTLEY TRMNL PREFERENCES {} {} {}",
             self.preferences.source.code(),
@@ -539,31 +563,50 @@ impl Player {
         }
     }
 
-    fn refresh(&mut self) {
+    fn refresh(&mut self, special: Option<Special>) {
         if self.active && self.last.is_none() {
             report(Status::Syncing);
         }
         let result = match self.preferences.source {
             Source::Local => self.local_image().map(|bytes| CheckIn {
+                action: None,
                 screen: Some(ScreenImage {
                     bytes,
                     filename: None,
                 }),
                 interval: self.preferences.local_seconds,
             }),
-            Source::Cloud => self.remote_image(false),
-            Source::Custom => self.remote_image(true),
+            Source::Cloud | Source::Custom => self.remote_image(special),
         };
-        let CheckIn { screen, interval } = match result {
+        let CheckIn {
+            screen,
+            interval,
+            action,
+        } = match result {
             Ok(value) => value,
             Err(error) => {
-                self.status = error;
+                self.status = if special.is_some() && error != Status::Unlinked {
+                    Status::ActionFailed
+                } else {
+                    error
+                };
                 self.report_availability();
                 self.next.retry(now_ms());
                 return;
             }
         };
+        if action == Some(Special::SendToMe) {
+            // The email acknowledgement carries no screen and no new deadline.
+            self.status = Status::SendRequested;
+            self.report_availability();
+            return;
+        }
         let deadline = self.next.updated(now_ms(), interval);
+        if action == Some(Special::Identify) && screen.is_none() {
+            self.status = Status::Identified;
+            self.report_availability();
+            return;
+        }
         if let Some(ScreenImage { bytes, filename }) = screen {
             if self.last.as_deref() != Some(&bytes) {
                 if self.active {
@@ -571,6 +614,7 @@ impl Player {
                 }
                 self.last = Some(bytes);
             }
+            self.temporary_screen = action == Some(Special::Identify);
             self.last_filename = filename;
         }
         self.status = if self.last.is_some() {
@@ -580,6 +624,7 @@ impl Player {
         };
         self.report_availability();
         if self.preferences.source == Source::Cloud
+            && !self.temporary_screen
             && let Some(image) = &self.last
             && image.len() <= CACHE_LIMIT
         {
@@ -627,7 +672,8 @@ impl Player {
         Err(Status::Invalid)
     }
 
-    fn remote_image(&self, custom: bool) -> Result<CheckIn, Status> {
+    fn remote_image(&self, special: Option<Special>) -> Result<CheckIn, Status> {
+        let custom = self.preferences.source == Source::Custom;
         let custom_url;
         let mut cloud_headers;
         let readings: Vec<_>;
@@ -641,10 +687,14 @@ impl Player {
             let token = &link.token;
             cloud_headers = vec![
                 (c"Access-Token", token.as_c_str()),
+                (c"Model", c"x"),
                 (c"FW-Version", VERSION_HEADER),
                 (c"Width", c"1872"),
                 (c"Height", c"1404"),
             ];
+            if let Some(action) = special {
+                cloud_headers.push(action.header());
+            }
             mac = link
                 .friendly_id
                 .as_ref()
@@ -672,27 +722,34 @@ impl Player {
                     Status::Offline
                 }
             })?;
-        let display = Display::parse_with_http(&response, custom).map_err(|error| match error {
-            DisplayError::Unlinked => Status::Unlinked,
-            DisplayError::Invalid => Status::Invalid,
-        })?;
+        let display =
+            Display::parse_for(&response, self.preferences.source, special).map_err(|error| {
+                match error {
+                    DisplayError::Unlinked => Status::Unlinked,
+                    DisplayError::Invalid => Status::Invalid,
+                }
+            })?;
         let interval = display.refresh_seconds;
-        let Some(url) = display.image_url else {
+        let action = display.action;
+        let unchanged = action.is_none()
+            && !self.temporary_screen
+            && display.filename.is_some()
+            && display.filename == self.last_filename;
+        let Some(url) = display
+            .image_url
+            .filter(|_| action != Some(Special::SendToMe) && !unchanged)
+        else {
             return Ok(CheckIn {
+                action,
                 screen: None,
                 interval,
             });
         };
-        if display.filename.is_some() && display.filename == self.last_filename {
-            return Ok(CheckIn {
-                screen: None,
-                interval,
-            });
-        }
         let image =
             network::download(url, MAX_IMAGE_BYTES, |_| custom).map_err(|_| Status::Offline)?;
         Frame::decode(&image).map_err(|_| Status::Invalid)?;
         Ok(CheckIn {
+            action,
             screen: Some(ScreenImage {
                 bytes: image,
                 filename: display.filename,
@@ -703,6 +760,7 @@ impl Player {
 }
 
 struct CheckIn {
+    action: Option<Special>,
     screen: Option<ScreenImage>,
     interval: u32,
 }

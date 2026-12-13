@@ -39,6 +39,7 @@ pub struct SettingsView {
     pub controls: Vec<Control>,
     pub entries: Vec<Control>,
     pub keys: Vec<KeyRow>,
+    pub usage: Vec<Usage>,
 }
 
 pub struct HomeView<'a> {
@@ -199,6 +200,8 @@ impl Panel {
         view: SettingsView,
     ) -> Result<bool, T::Error> {
         self.component.set_surface(Surface::Settings);
+        self.component
+            .set_usage(ModelRc::from(view.usage.as_slice()));
         self.component.set_keyboard_visible(view.keyboard);
         self.component.set_settings_menu_visible(view.menu);
         self.component.set_settings_compact(view.compact);

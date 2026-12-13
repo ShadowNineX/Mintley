@@ -73,6 +73,14 @@ impl Session {
         }
         match self.layer {
             Layer::Settings => return self.settings_input(input),
+            Layer::Storage => {
+                if input.goes_back() || input == Input::Connectivity {
+                    self.layer = Layer::Settings;
+                } else if input.activates() {
+                    self.requested_resources = false;
+                }
+                return Effect::None;
+            }
             Layer::ConfirmFlash => {
                 if input.goes_back() {
                     self.layer = Layer::Settings;
@@ -215,9 +223,13 @@ impl Session {
         match self.settings.input(input) {
             SettingsNav::Back => self.layer = Layer::Foreground,
             SettingsNav::ConfirmFlash => self.layer = Layer::ConfirmFlash,
+            SettingsNav::Storage => {
+                self.layer = Layer::Storage;
+                self.requested_resources = false;
+            }
             SettingsNav::Open(AppId::Trmnl) => {
                 self.layer = Layer::TrmnlSettings;
-                return Effect::Trmnl(self.trmnl.open_settings());
+                return Effect::Trmnl(self.trmnl.open_settings(false));
             }
             SettingsNav::Command(command) => return Effect::Radio(command),
             SettingsNav::Open(_) | SettingsNav::None => {}
@@ -245,11 +257,11 @@ impl Session {
                 Effect::Trmnl(format!(
                     "{}{}",
                     self.trmnl.close(),
-                    self.trmnl.open_settings()
+                    self.trmnl.open_settings(true)
                 ))
             }
             PlayerNav::Command(command) => Effect::Trmnl(command),
-            PlayerNav::None => Effect::None,
+            PlayerNav::Special(_) | PlayerNav::None => Effect::None,
         }
     }
 
@@ -265,8 +277,12 @@ impl Session {
                 self.layer = Layer::Settings;
                 Effect::None
             }
+            PlayerNav::Special(action) if matches!(self.scene, Scene::Player(_)) => {
+                self.layer = Layer::Foreground;
+                Effect::Trmnl(action.command())
+            }
             PlayerNav::Command(command) => Effect::Trmnl(command),
-            PlayerNav::Settings | PlayerNav::None => Effect::None,
+            PlayerNav::Special(_) | PlayerNav::Settings | PlayerNav::None => Effect::None,
         }
     }
 }

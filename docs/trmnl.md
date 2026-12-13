@@ -10,7 +10,7 @@ Open **TRMNL** from Mintley Home. The left touch zone goes Home, the center adva
 
 Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Images with the panel's 4:3 proportions fill the area between the status bar and footer. Portrait and other image shapes fit proportionally. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. A repeated server filename reuses the loaded image. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
 
-When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. Select **Pair with website** yourself after returning.
+When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. For first-time setup, select **Pair with website** yourself after returning.
 
 The [settings service](services.md) saves the source, local interval, background refresh, fullscreen, rotation and custom server URL. A successful website pairing saves the device key and Friendly ID together. Custom servers use their own URL and receive no Cloud credentials. Optional account API credentials last only for the session.
 
@@ -31,6 +31,23 @@ station address directly, as [stock firmware does](https://github.com/usetrmnl/t
 This works even when the C5 handles 5 GHz. If TRMNL does not recognize the
 address, the app shows that result and keeps any saved pairing. Only a
 successful lookup and save can supply a new Friendly ID.
+
+Once linked, **Settings → TRMNL → Device pairing** shows the saved Friendly ID and pairing state even offline. **Paired** means the device saved its credentials. A Cloud reply requesting registration shows **Finish setup on TRMNL**. Optional account sync is separate from the playlist connection.
+
+## Use TRMNL Cloud special functions
+
+Open **TRMNL** from the launcher. Tap the right end of the touchbar for **Settings**, then choose **Special functions**. This menu appears in the paired Cloud player. The system Settings app only manages preferences.
+
+| Action | Result |
+| --- | --- |
+| Identify | Shows the Cloud identification screen. For an Identify reply without an image, Mintley shows the saved Friendly ID. |
+| Restart playlist | Requests the first playlist screen. |
+| Guest mode | Requests the screen and duration configured on TRMNL. The site can return Identify when no guest screen is configured. |
+| Send to me | Asks TRMNL to email the current screen to the account address. The confirmation defaults to **Cancel**. |
+
+An offline action opens Wi-Fi settings. After reconnecting, select the action again. Each selection requests one [X special function](https://help.trmnl.com/en/articles/9672080-special-functions). Scheduled check-ins and retries never repeat that request. If an email request times out, check your inbox before sending again.
+
+Mintley follows the X's [request headers](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/lib/trmnl/src/api-client/request_headers.cpp) and [display response handling](https://github.com/usetrmnl/trmnl-firmware/blob/4ffa33acbe317e559aa50ee505ffa5fe4ed0272d/src/display_session.cpp). A website identification request takes effect when the app next checks in. The response field `special_function` describes a preference. Only `action` acknowledges an operation. Website commands never trigger device resets or firmware updates.
 
 ## Pair a separate device on TRMNL.com
 
@@ -59,7 +76,7 @@ Cloud check-ins include `Battery-Voltage`, `Percent-Charged`, and `RSSI` when re
 
 **Background refresh** is off by default. Turn it on in **Settings → TRMNL** to let the player check in while Home or another app is open. The service uses the server's next interval and pauses during Mintley sleep. The cached image appears when TRMNL is reopened. The app uses the Wi-Fi connection supplied by the OS.
 
-With the optional account key, **Settings → TRMNL → Refresh rate** reads the device's default interval when the page opens. Selecting a preset sends a PATCH containing only `refresh_interval`. Mintley reports **Saved** after the API confirms the value. The next interval returned by the Display API can differ from this default during schedule and sleep windows. The device information page can show the account's device name, model, reported firmware, Wi-Fi band, and last hardware check-in. Guest Mode, mirroring, and other account-editing controls remain on TRMNL's site. [Account API](https://docs.trmnl.com/go/private-api/account) · [Device settings schema](https://trmnl.com/api-docs)
+With the optional account key, **Settings → TRMNL → Refresh rate** reads the device's default interval when the page opens. Selecting a preset sends a PATCH containing only `refresh_interval`. Mintley reports **Saved** after the API confirms the value. The next interval returned by the Display API can differ from this default during schedule and sleep windows. The device information page can show the account's device name, model, reported firmware, Wi-Fi band, and last hardware check-in. Guest mode configuration, mirroring, and other account-editing controls remain on TRMNL's site. [Account API](https://docs.trmnl.com/go/private-api/account) · [Device settings schema](https://trmnl.com/api-docs)
 
 ## Presentation settings
 

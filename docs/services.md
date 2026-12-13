@@ -42,4 +42,6 @@ For an interactive app, offer **Connect to Wi-Fi** when the current operation re
 
 ## Read capacity
 
-[Settings](../src/apps/settings/view.rs) requests one snapshot when its main page opens. The [resource service](../src/os/esp/services/mod.rs) measures free and total byte-addressable internal heap, PSRAM heap and mounted FAT space. Totals exclude reserved areas. A dash means no reading. The emulator sends these six counts from the guest on request, so desktop memory and disk sizes never appear as device capacity.
+[Settings](../src/apps/settings/view.rs) requests a snapshot on entry and when you open **Storage & memory**. Tap center to refresh it on demand. The [resource service](../src/os/esp/services/mod.rs) measures free and total byte-addressable internal heap, PSRAM heap and mounted FAT space. The emulator sends these six counts from the guest on request, so desktop memory and disk sizes never appear as device capacity.
+
+[Storage & memory](../src/apps/settings/storage.rs) subtracts free bytes from total bytes before rounding. **Apps & files** covers the usable filesystem. The X dedicates 9 MiB to that partition and the filesystem reserves part of it, leaving about 8.8 MiB for user data. Firmware and private settings live in other partitions. Small amounts appear in KiB or bytes. Missing or inconsistent readings show **Unavailable**.

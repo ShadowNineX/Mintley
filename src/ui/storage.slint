@@ -1,0 +1,105 @@
+import { Ink, TouchFooter } from "theme.slint";
+
+export struct Usage {
+    amount: string,
+    remaining: string,
+    percent: string,
+    fraction: float,
+}
+
+component Meter inherits Rectangle {
+    in property <Usage> reading;
+    in property <string> label;
+    in property <bool> primary: false;
+
+    Text {
+        x: 0px;
+        y: 0px;
+        text: root.label;
+        font-size: 44px;
+        font-weight: 700;
+        color: Ink.strong;
+    }
+    Text {
+        x: 0px;
+        y: root.primary ? 74px : 62px;
+        text: root.reading.amount;
+        font-size: root.primary ? 76px : 50px;
+        color: Ink.strong;
+    }
+    if root.reading.percent != "" : Rectangle {
+        y: root.primary ? 196px : 150px;
+        height: root.primary ? 32px : 22px;
+        background: #dddddd;
+        border-radius: self.height / 2;
+        if root.reading.fraction > 0 : Rectangle {
+            x: 0px;
+            width: max(4px, parent.width * root.reading.fraction);
+            height: parent.height;
+            border-radius: min(self.width, self.height) / 2;
+            background: Ink.strong;
+        }
+        Text {
+            x: 0px;
+            y: parent.height + 22px;
+            text: root.reading.percent;
+            color: Ink.secondary;
+            font-size: 37px;
+        }
+        Text {
+            y: parent.height + 22px;
+            width: parent.width;
+            text: root.reading.remaining;
+            horizontal-alignment: right;
+            color: Ink.secondary;
+            font-size: 37px;
+        }
+    }
+}
+
+export component StorageScreen inherits Rectangle {
+    in property <string> screen-title;
+    in property <[Usage]> usage;
+    background: white;
+    Text {
+        x: 132px;
+        y: 92px;
+        text: root.screen-title;
+        font-size: 63px;
+        font-weight: 700;
+        color: Ink.strong;
+    }
+    Rectangle {
+        x: 132px;
+        y: 198px;
+        width: parent.width - 264px;
+        height: 3px;
+        background: Ink.rule;
+    }
+    for reading[i] in root.usage : Meter {
+        x: 132px;
+        y: i == 0 ? 249px : i == 1 ? 627px : 936px;
+        width: parent.width - 264px;
+        height: i == 0 ? 320px : 265px;
+        primary: i == 0;
+        label: i == 0 ? "Apps & files" : i == 1 ? "Internal RAM" : "PSRAM";
+        reading: reading;
+    }
+    Rectangle {
+        x: 132px;
+        y: 1251px;
+        width: parent.width - 264px;
+        height: 3px;
+        background: Ink.rule;
+    }
+    TouchFooter {
+        y: 1264px;
+        height: parent.height - self.y;
+        label-size: 39px;
+        zones: [
+            { label: "Back", enabled: true },
+            { label: "Refresh", enabled: true },
+            { label: "", enabled: false }
+        ];
+    }
+}

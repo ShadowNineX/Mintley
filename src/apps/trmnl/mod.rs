@@ -2,9 +2,12 @@ pub mod account;
 pub mod check_in;
 mod frame;
 pub mod setup;
+pub mod special;
 pub mod wire;
 
 use serde_json::Value;
+use special::Special;
+use wire::Source;
 
 pub use frame::Frame;
 
@@ -16,6 +19,7 @@ const RETRY_MS: u64 = 60_000;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Display {
+    pub action: Option<Special>,
     pub image_url: Option<String>,
     pub filename: Option<String>,
     pub refresh_seconds: u32,
@@ -29,10 +33,17 @@ pub enum DisplayError {
 
 impl Display {
     pub fn parse(response: &[u8]) -> Result<Self, DisplayError> {
-        Self::parse_with_http(response, false)
+        Self::parse_for(response, Source::Cloud, None)
     }
 
-    pub fn parse_with_http(response: &[u8], allow_http: bool) -> Result<Self, DisplayError> {
+    pub fn parse_for(
+        response: &[u8],
+        source: Source,
+        requested: Option<Special>,
+    ) -> Result<Self, DisplayError> {
+        if source != Source::Cloud && requested.is_some() {
+            return Err(DisplayError::Invalid);
+        }
         let value: Value = serde_json::from_slice(response).map_err(|_| DisplayError::Invalid)?;
         match number(&value["status"]) {
             Some(202) => return Err(DisplayError::Unlinked),
@@ -40,13 +51,28 @@ impl Display {
             _ => return Err(DisplayError::Invalid),
         }
         let refresh_seconds = number(&value["refresh_rate"]).filter(|&seconds| seconds > 0);
+        // "special_function" is the website's button preference. Only "action"
+        // describes this reply. A missing guest screen falls back to Identify.
+        let action = value["action"].as_str().and_then(Special::parse);
+        if let Some(expected) = requested
+            && action != Some(expected)
+            && !(expected == Special::GuestMode && action == Some(Special::Identify))
+        {
+            return Err(DisplayError::Invalid);
+        }
+        let action = match (source, requested, action) {
+            (Source::Cloud, _, Some(Special::Identify)) => Some(Special::Identify),
+            _ => requested,
+        };
+        let allow_empty = matches!(action, Some(Special::Identify | Special::SendToMe))
+            || (requested.is_none() && refresh_seconds.is_some());
         let image_url = match &value["image_url"] {
-            Value::Null if refresh_seconds.is_some() => None,
-            Value::String(url) if url.is_empty() && refresh_seconds.is_some() => None,
+            Value::Null if allow_empty => None,
+            Value::String(url) if url.is_empty() && allow_empty => None,
             Value::String(url)
                 if url.len() <= 4096
                     && (url.starts_with("https://")
-                        || allow_http && url.starts_with("http://")) =>
+                        || source == Source::Custom && url.starts_with("http://")) =>
             {
                 Some(url.clone())
             }
@@ -60,6 +86,7 @@ impl Display {
             })
             .map(str::to_owned);
         Ok(Self {
+            action,
             image_url,
             filename,
             refresh_seconds: refresh_seconds.unwrap_or(DEFAULT_REFRESH_SECONDS),

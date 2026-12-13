@@ -5,6 +5,8 @@ import { AppCard, HomeScreen } from "home.slint";
 import { AppTile, AppsScreen } from "apps.slint";
 import { StatusBar } from "status-bar.slint";
 import { FlashScreen } from "flash.slint";
+import { StorageScreen, Usage } from "storage.slint";
+export { Usage } from "storage.slint";
 import { Control, KeyRow, WirelessScreen } from "wireless.slint";
 export { Control, KeyRow } from "wireless.slint";
 export { AppCard, AppCardKind } from "home.slint";
@@ -51,6 +53,7 @@ export component FocusPanel inherits Window {
         root.status == FocusStatus.paused ? "Paused" :
         root.status == FocusStatus.complete ? "Complete" : "Ready";
     in property <bool> settings-menu-visible: false;
+    in property <[Usage]> usage;
     in property <bool> settings-compact: false;
     in property <bool> keyboard-visible: false;
     // Keep the non-default key glyphs in a root input property so Slint embeds
@@ -58,7 +61,7 @@ export component FocusPanel inherits Window {
     in property <string> keyboard-description: "Svenska adds å, ä, ö. Shift selects Å, Ä, Ö. Symbols include `.";
     // Rust supplies status messages and rotation labels at runtime. Include
     // their punctuation in the software renderer's embedded glyph set too.
-    in property <string> status-punctuation: "’…°";
+    in property <string> status-punctuation: "’…°<";
     in property <string> network-title;
     in property <string> network-status;
     in property <string> network-label;
@@ -171,7 +174,13 @@ export component FocusPanel inherits Window {
         color: Ink.secondary;
     }
 
-    if root.surface == Surface.settings : WirelessScreen {
+    if root.surface == Surface.settings && root.usage.length > 0 : StorageScreen {
+        width: parent.width;
+        height: parent.height;
+        screen-title: root.network-title;
+        usage: root.usage;
+    }
+    if root.surface == Surface.settings && root.usage.length == 0 : WirelessScreen {
         width: parent.width;
         height: parent.height;
         keyboard-visible: root.keyboard-visible;

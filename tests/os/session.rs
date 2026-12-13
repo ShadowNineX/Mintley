@@ -144,7 +144,7 @@ fn flash_mode_needs_board_support_and_a_visible_confirmation() {
             .any(|c| c.label == "System")
     );
     session.enable_flash_mode();
-    for _ in 0..3 {
+    for _ in 0..4 {
         assert_eq!(session.gesture(Gesture::Tap(Zone::Right)), Effect::None);
     }
     assert_eq!(session.gesture(Gesture::Tap(Zone::Center)), Effect::None);
@@ -506,6 +506,17 @@ fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
         assert_eq!(page.entries[1].label, "Device MAC address");
         assert_eq!(page.entries[1].detail, "34:00:00:00:00:01");
         assert_eq!(page.entries[2].detail, label);
+        if state == "linked" {
+            assert_eq!(page.entries[0].detail, "Paired");
+            assert!(page.entries.iter().all(|row| !row.enabled));
+            assert_eq!(page.focus, 0);
+            assert_eq!(session.input(Input::Select), Effect::None);
+            let Screen::Settings(menu) = session.next_frame(NOW).unwrap().screen else {
+                panic!()
+            };
+            assert_eq!(menu.entries[5].label, "Device pairing");
+            assert_eq!(menu.entries[5].detail, "Paired");
+        }
         if state == "ready" {
             assert_eq!(page.focus, 1);
             assert_eq!(
@@ -517,7 +528,7 @@ fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
 }
 
 #[test]
-fn settings_samples_capacity_only_when_the_menu_becomes_visible() {
+fn settings_samples_capacity_on_entry_and_explicit_refresh_only() {
     let mut session = Session::default();
     assert!(!session.take_resource_request());
     let _ = session.input(Input::Connectivity);
@@ -533,11 +544,30 @@ fn settings_samples_capacity_only_when_the_menu_becomes_visible() {
     let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
         panic!()
     };
-    assert!(page.status.contains("RAM 128/256 KiB"));
-    assert!(page.status.contains("PSRAM 5.0/8.0 MiB"));
-    assert!(page.status.contains("Storage 6.0/9.0 MiB"));
+    let storage = &page.controls[3];
+    assert_eq!(storage.label, "Storage & memory");
+    assert_eq!(storage.detail, "33% used, 6.0 MiB available");
     session.resources(snapshot);
     assert!(session.next_frame(NOW).is_none());
+    let _ = session.input(Input::Move(3));
+    let _ = session.input(Input::Select);
+    assert!(session.take_resource_request());
+    assert!(!session.take_resource_request());
+    let Screen::Settings(detail) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(detail.usage[0].amount, "3.0 MiB used of 9.0 MiB");
+    assert_eq!(detail.usage[1].amount, "128 KiB used of 256 KiB");
+    assert_eq!(detail.usage[2].amount, "3.0 MiB used of 8.0 MiB");
+    let _ = session.input(Input::Touch(Zone::Center));
+    assert!(session.take_resource_request());
+    assert!(!session.take_resource_request());
+    let _ = session.input(Input::Touch(Zone::Left));
+    let Screen::Settings(menu) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(menu.focus, storage.action);
+    let _ = session.input(Input::Move(-3));
     let _ = session.input(Input::Select);
     assert!(!session.take_resource_request());
     let _ = session.input(Input::Back);
@@ -647,5 +677,113 @@ fn offline_pairing_returns_to_the_same_action_without_auto_pairing() {
     assert_eq!(
         session.input(Input::Select),
         Effect::Trmnl("^pair\n".into())
+    );
+}
+
+fn paired_player(online: bool) -> Session {
+    let mut session = Session::default();
+    session.status(DeviceStatus::at(0, 0, None, online));
+    let _ = session.input(Input::Move(2));
+    let _ = session.input(Input::Select);
+    let _ = session.input(Input::Connectivity);
+    session.trmnl(
+        wire::Report::decode("MINTLEY TRMNL PAIRING linked 34:00:00:00:00:01 ABC123").unwrap(),
+    );
+    session.trmnl(wire::Report::Preferences {
+        source: Source::Cloud,
+        seconds: 900,
+        fullscreen: false,
+    });
+    session.trmnl(wire::Report::Account(AccountStatus::Setup));
+    session
+}
+
+#[test]
+fn restored_link_is_read_only_without_wifi_or_an_account_key() {
+    for online in [false, true] {
+        let mut session = paired_player(online);
+        let Screen::Settings(menu) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert_eq!(menu.entries[5].detail, "Paired");
+        assert!(!menu.status.contains("key"));
+        for _ in 0..5 {
+            let _ = session.input(Input::Move(1));
+        }
+        assert_eq!(
+            session.input(Input::Select),
+            Effect::Trmnl("^identity\n".into())
+        );
+        let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+            panic!()
+        };
+        assert_eq!(page.title, "Device pairing");
+        assert_eq!(page.entries[2].detail, "ABC123");
+        assert!(page.entries.iter().all(|row| !row.enabled));
+        assert_eq!(session.input(Input::Select), Effect::None);
+    }
+}
+
+fn open_special(session: &mut Session) {
+    for _ in 0..6 {
+        let _ = session.gesture(Gesture::Tap(Zone::Right));
+    }
+    assert_eq!(session.gesture(Gesture::Tap(Zone::Center)), Effect::None);
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(page.title, "Special functions");
+}
+
+#[test]
+fn identify_runs_once_and_can_show_the_id_without_a_download() {
+    let mut session = paired_player(true);
+    open_special(&mut session);
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl("^special identify\n".into())
+    );
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL STATE identified").unwrap());
+    let Screen::App(player) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(player.title, "ABC123");
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl(wire::NEXT.into())
+    );
+}
+
+#[test]
+fn cloud_email_requires_explicit_confirmation_and_offline_actions_route_to_wifi() {
+    let mut session = paired_player(false);
+    open_special(&mut session);
+    assert_eq!(session.input(Input::Select), Effect::None);
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(page.title, "Wi-Fi");
+    let mut session = paired_player(true);
+    open_special(&mut session);
+    for _ in 0..3 {
+        let _ = session.input(Input::Move(1));
+    }
+    assert_eq!(session.input(Input::Select), Effect::None);
+    let Screen::Settings(page) = session.next_frame(NOW).unwrap().screen else {
+        panic!()
+    };
+    assert_eq!(page.focus, 0);
+    assert_eq!(page.controls[0].label, "Cancel");
+    assert_eq!(session.input(Input::Select), Effect::None);
+    assert_eq!(session.input(Input::Select), Effect::None);
+    let _ = session.input(Input::Move(1));
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl("^special send_to_me\n".into())
+    );
+    session.trmnl(wire::Report::decode("MINTLEY TRMNL STATE action-failed").unwrap());
+    assert_eq!(
+        session.input(Input::Select),
+        Effect::Trmnl(wire::NEXT.into())
     );
 }
