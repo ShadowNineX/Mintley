@@ -40,6 +40,10 @@ If the local tools were removed, rebuild the environment once with `py -3 -m ven
 
 The client opens the S3 USB Serial/JTAG interface at 115200 baud, 8N1 with reset lines deasserted, and sends `~shell` followed by Enter. UART0 belongs to the C5. This is a **trusted local admin console** without an SSH login. Keep physical access private. At `mintley>`, try `pwd`, `ls /` or `apps list`. The [shell](filesystem.md) accepts 255 bytes per command and up to 16 KiB of output. It closes after 120 seconds without input. Enter `~shell` again to reconnect. Use `exit` then Ctrl+] to release the port.
 
+Mintley reserves one 32 KiB shell task before starting Wi-Fi. It waits for a connection without polling or keeping the board awake. The board and shell take turns owning the USB input. Each new session starts in `/home` with empty history. Losing the USB host ends the session once input has been idle for a second.
+
+To check reconnections on the running X, close other serial clients and run `& $python -B tests/firmware/smoke-usb.py --port COM3`. This opens and exits three sessions, including a command pasted with the opening handshake. It leaves files and settings alone.
+
 Only one client can open COM3. Close other monitors on access errors. If the device is awake but writes time out, unplug the PC end of the data cable for five seconds and reconnect it. The shell is unavailable while the ROM loader is running.
 
 ## Updating Mintley or restoring stock

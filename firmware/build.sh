@@ -37,7 +37,7 @@ case "${1:-}" in
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/build}"
         paths=$(bash "$here/tools/fetch-stock.sh" --paths)
         export MINTLEY_STOCK_DIR="${paths%%$'\n'*}" MINTLEY_FASTEPD_DIR="${paths##*$'\n'}"
-        { grep -Ev '^CONFIG_(ESP_CONSOLE_UART_DEFAULT|ESP_MAIN_TASK_STACK_SIZE|PARTITION_TABLE_CUSTOM_FILENAME)=' \
+        { grep -Ev '^CONFIG_(ESP_CONSOLE_UART_DEFAULT|ESP_MAIN_TASK_STACK_SIZE|SPIRAM_MALLOC_ALWAYSINTERNAL|PARTITION_TABLE_CUSTOM_FILENAME)=' \
             "$here/sdkconfig.defaults"
           cat "$here/sdkconfig.trmnl-x"
         } | write_if_changed "$out/sdkconfig.defaults"

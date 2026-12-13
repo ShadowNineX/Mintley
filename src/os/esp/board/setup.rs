@@ -1,30 +1,42 @@
 //! Optional local provisioning. The OS never waits for a USB handshake.
 use super::{Board, ssh};
 use crate::drivers::usb::Console;
-use crate::os::services::usb_shell;
+use crate::os::services::usb_shell::Worker;
+use std::sync::mpsc::TryRecvError;
 
 pub(super) struct Setup {
     usb: Option<Console>,
-    shell: Option<std::thread::JoinHandle<()>>,
+    shell: Option<Worker>,
     line: Vec<u8>,
 }
 
 impl Setup {
     pub fn open() -> Self {
+        let usb = Console::open()
+            .inspect_err(|err| eprintln!("USB unavailable ({err})"))
+            .ok();
         Self {
-            usb: Console::open()
-                .inspect_err(|err| eprintln!("USB unavailable ({err})"))
-                .ok(),
-            shell: None,
+            shell: usb.as_ref().and_then(|_| Self::worker()),
+            usb,
             line: Vec::new(),
         }
     }
 
+    fn worker() -> Option<Worker> {
+        Worker::spawn()
+            .inspect_err(|err| eprintln!("Could not start USB shell ({err})"))
+            .ok()
+    }
+
     pub fn poll(&mut self, board: &mut Board) -> bool {
         // Exactly one owner of stdin at a time. Stay awake through a session.
-        if let Some(worker) = &self.shell {
-            if worker.is_finished() {
-                let _ = self.shell.take().unwrap().join();
+        if self.usb.is_none()
+            && let Some(worker) = &self.shell
+        {
+            match worker.released() {
+                Ok(console) => self.usb = Some(console),
+                Err(TryRecvError::Empty) => (),
+                Err(TryRecvError::Disconnected) => *self = Self::open(),
             }
             return true;
         }
@@ -46,9 +58,15 @@ impl Setup {
                             }
                         } else if line == "~shell" && !board.device.is_asleep() {
                             let rest = &bytes[index + 1..count];
-                            match usb_shell::start(rest) {
-                                Ok(worker) => self.shell = Some(worker),
-                                Err(_) => println!("Could not start USB shell"),
+                            if self.shell.is_none() {
+                                self.shell = Self::worker();
+                            }
+                            if let Some(worker) = &self.shell
+                                && let Err(console) = worker.begin(self.usb.take().unwrap(), rest)
+                            {
+                                self.usb = Some(console);
+                                self.shell = None;
+                                eprintln!("USB shell worker stopped");
                             }
                             self.line.clear();
                             return true;
@@ -73,6 +91,6 @@ impl Setup {
     }
 
     pub fn shell_active(&self) -> bool {
-        self.shell.is_some()
+        self.shell.is_some() && self.usb.is_none()
     }
 }

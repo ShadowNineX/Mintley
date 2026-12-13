@@ -186,6 +186,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
     let mut ui = ui::Panel::retained(move || start.elapsed())
         .map_err(|error| io::Error::other(error.to_string()))?;
+    let mut setup = setup::Setup::open();
     let mut board = Board {
         device,
         session: Session::default(),
@@ -202,7 +203,6 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         .session
         .set_navigation_hidden(NavigationSettings::hidden());
     board.catalog();
-    let mut setup = setup::Setup::open();
     let input = touch::Reader::start(sensor, start)?;
     let mut batch = Vec::with_capacity(32);
     let mut burst = NavigationBurst::default();

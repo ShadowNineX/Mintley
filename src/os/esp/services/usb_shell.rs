@@ -1,42 +1,69 @@
 //! Trusted local terminal on USB Serial/JTAG. UART0 remains dedicated to the C5.
 use super::terminal::{self, OUTPUT_LIMIT};
-use crate::drivers::usb::Console;
+use crate::drivers::usb::{self, Console};
 use std::{
     io::{self, Read, Write},
-    thread::{self, JoinHandle},
-    time::Duration,
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread,
+    time::{Duration, Instant},
 };
 
-pub(in crate::os) fn start(rest: &[u8]) -> io::Result<JoinHandle<()>> {
-    // Preserve a command pasted in the same USB packet as the opening line.
-    let pending = io::Cursor::new(rest.strip_prefix(b"\n").unwrap_or(rest).to_vec());
-    thread::Builder::new()
-        .name("usb-shell".into())
-        .stack_size(32 * 1024)
-        .spawn(move || {
-            let Ok(console) = Console::open() else {
-                println!("USB console unavailable");
-                return;
-            };
-            let mut channel = Serial {
-                console,
-                pending,
-                budget: OUTPUT_LIMIT,
-            };
-            let _ = terminal::run(&mut channel);
-            println!("\nUSB shell closed");
-        })
+// Move the USB reader between the board and a single worker. Allocating a
+// new internal stack on every connection can fail after Wi-Fi and TLS start.
+pub(in crate::os) struct Worker {
+    start: SyncSender<(Console, Vec<u8>)>,
+    finished: Receiver<Console>,
+}
+
+impl Worker {
+    pub fn spawn() -> io::Result<Self> {
+        let (start, requests) = mpsc::sync_channel(1);
+        let (release, finished) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("usb-shell".into())
+            .stack_size(32 * 1024)
+            .spawn(move || {
+                while let Ok((console, pending)) = requests.recv() {
+                    let mut channel = Serial {
+                        console,
+                        pending: io::Cursor::new(pending),
+                        budget: OUTPUT_LIMIT,
+                        last_input: Instant::now(),
+                    };
+                    // Each connection gets a fresh cwd, history and password prompt.
+                    if terminal::run(&mut channel).is_err() {
+                        eprintln!("USB shell session failed");
+                    }
+                    println!("\nUSB shell closed");
+                    if release.send(channel.console).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self { start, finished })
+    }
+
+    pub fn begin(&self, console: Console, rest: &[u8]) -> Result<(), Console> {
+        // Preserve a command pasted in the same packet as the opening line.
+        let pending = rest.strip_prefix(b"\n").unwrap_or(rest).to_vec();
+        self.start.send((console, pending)).map_err(|err| err.0.0)
+    }
+
+    pub fn released(&self) -> Result<Console, mpsc::TryRecvError> {
+        self.finished.try_recv()
+    }
 }
 
 struct Serial {
     console: Console,
     pending: io::Cursor<Vec<u8>>,
     budget: usize,
+    last_input: Instant,
 }
 
 impl terminal::Transport for Serial {
     fn stopping(&self) -> bool {
-        false
+        self.last_input.elapsed() >= Duration::from_secs(1) && !usb::host_connected()
     }
 
     fn reset_budget(&mut self) {
@@ -55,6 +82,7 @@ impl Read for Serial {
             thread::sleep(Duration::from_millis(10));
             return Err(io::ErrorKind::WouldBlock.into());
         }
+        self.last_input = Instant::now();
         Ok(count)
     }
 }
