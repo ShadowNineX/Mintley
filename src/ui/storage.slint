@@ -1,4 +1,4 @@
-import { Ink, TouchFooter } from "theme.slint";
+import { Ink, TouchFooter, Navigation } from "theme.slint";
 
 export struct Usage {
     amount: string,
@@ -87,6 +87,7 @@ export component StorageScreen inherits Rectangle {
     }
     Rectangle {
         x: 132px;
+        visible: !Navigation.hidden;
         y: 1251px;
         width: parent.width - 264px;
         height: 3px;

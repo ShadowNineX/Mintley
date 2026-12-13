@@ -1,4 +1,4 @@
-import { Ink, TouchFooter } from "theme.slint";
+import { Ink, TouchFooter, Navigation } from "theme.slint";
 
 export struct Control {
     label: string,
@@ -141,7 +141,7 @@ export component WirelessScreen inherits Rectangle {
         spacing: 0px;
 
         for control in root.controls : ControlButton {
-            height: root.menu-visible ? 156px : root.controls.length > 4 ? 60px : 76px;
+            height: root.menu-visible ? (root.controls.length > 6 ? 138px : 156px) : root.controls.length > 4 ? 60px : 76px;
             control: control;
             list-row: true;
             category: root.menu-visible;
@@ -252,6 +252,7 @@ export component WirelessScreen inherits Rectangle {
     }
     Rectangle {
         x: 132px;
+        visible: !Navigation.hidden;
         y: 1251px;
         width: parent.width - 264px;
         height: 3px;

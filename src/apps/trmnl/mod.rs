@@ -112,6 +112,10 @@ impl Schedule {
         self.next_ms = next_ms;
     }
 
+    pub fn deadline_ms(&self) -> u64 {
+        self.next_ms
+    }
+
     pub fn is_due(&self, now_ms: u64) -> bool {
         now_ms >= self.next_ms
     }

@@ -5,7 +5,12 @@ export global Ink {
     out property <color> rule: #cccccc;
 }
 
+export global Navigation {
+    in-out property <bool> hidden: false;
+}
+
 export component TouchFooter inherits Rectangle {
+    visible: !Navigation.hidden;
     in property <[{ label: string, enabled: bool }]> zones;
     in property <length> label-size: 45px;
 

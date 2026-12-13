@@ -55,7 +55,7 @@ on pin 6. Mintley does not install or update companion firmware.
 [The radio lifecycle](../src/drivers/esp/wifi.rs) keeps the C5 disabled
 when idle, including after a scan with no active C5 connection. Light sleep
 defers during a busy transaction, then stops the S3 station and disables the
-C5. On wake only a previously requested connection resumes. The S3 keeps
+C5. The [sleep scheduler](../src/os/power.rs) leaves them off for display-only and local playlist wakes. Touch, USB activity or a scheduled network check-in can resume a previously requested connection. The S3 keeps
 the last successful network, password and radio choice in
 [private preferences](services.md). When Wi-Fi is enabled at startup the OS can
 rejoin a 5 GHz network on the C5 before scanning. The C5 uses

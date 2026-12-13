@@ -55,6 +55,8 @@ The ESP32-S3 runs the timer, gesture actions, and persistence under ESP-IDF and 
 
 ### Wi-Fi and Bluetooth LE
 
+**Settings → Hide navigation bar** hides the bottom labels across Mintley and keeps the physical touchbar active. Select the same switch to bring the labels back. The choice survives a restart. The [TRMNL player](docs/trmnl.md) fits the whole image between the visible bars.
+
 **Settings → Storage & memory** shows how much space apps and files use, plus separate meters for internal RAM and PSRAM. Tap center to refresh the readings or left to return. The [device services](docs/services.md) read the X or the emulated ESP. Mintley remembers the last working Wi-Fi network in unencrypted device storage. Use **Forget saved network** or [`wifi forget`](docs/filesystem.md#wi-fi-and-bluetooth-le) to remove it.
 
 Start `cargo run --locked`, then open **Settings** from Home or press `N`. Pick **Wi-Fi** or **Bluetooth LE**, choose **Scan**, and select a result to connect. Use **Disconnect** to end that connection. Each radio has its own persistent power switch. From **Scan**, tap left to select the switch, then center to toggle it. Enabling a radio allows it to start on demand. Stop SSH and finish transfers before turning Wi-Fi off.

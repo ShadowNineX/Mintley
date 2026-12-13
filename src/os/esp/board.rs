@@ -6,7 +6,7 @@ mod touch;
 use super::{
     app_runtime::{AppHost, BundledApp},
     services::{radio::Radio, reboot, shell, ssh},
-    storage::FlashStorage,
+    storage::{FlashStorage, NavigationSettings},
 };
 use crate::{
     drivers::{battery, iqs323::Sensor, panel::Panel, reports, wifi},
@@ -40,6 +40,7 @@ struct Board {
     player: trmnl::App,
     monitor: ServiceMonitor,
     clock: super::services::time::Clock,
+    standby: suspend::Standby,
     flash_requested: bool,
 }
 
@@ -88,10 +89,20 @@ impl Board {
         Ok(())
     }
 
-    fn dispatch(&mut self, effect: Effect, now: u64) -> io::Result<()> {
+    fn dispatch(&mut self, effect: Effect, now: u64, elapsed: Duration) -> io::Result<()> {
         match effect {
             Effect::None | Effect::Exit => {}
             Effect::EnterFlashMode => self.flash_requested = true,
+            Effect::HideNavigation(hidden) => {
+                if NavigationSettings::save(hidden).is_ok() {
+                    self.session.set_navigation_hidden(hidden);
+                } else {
+                    self.session.toast(
+                        Box::new(app_ui::Toast::new("Could not save navigation setting.").unwrap()),
+                        elapsed,
+                    );
+                }
+            }
             Effect::Device(event) => self.event(now, event)?,
             Effect::Radio(command) => {
                 let line = command.encode();
@@ -127,7 +138,10 @@ impl Board {
         );
         super::services::radio::console::signal(system.wifi_rssi);
         self.clock.poll(elapsed, awake && system.wifi_online);
-        self.player.set_system(system);
+        let retaining_link = self.standby.parked || self.standby.joining();
+        if !retaining_link {
+            self.player.set_system(system);
+        }
         if awake {
             let offset = self.clock.offset_minutes(now);
             let mut status =
@@ -136,7 +150,11 @@ impl Board {
             if !mintley::os::clock::valid_time(now) {
                 status.minute = None;
             }
-            self.session.status(status);
+            if retaining_link {
+                self.session.timer_status(status);
+            } else {
+                self.session.status(status);
+            }
             if let Some(minute) = status.minute {
                 self.apps.tick(minute);
             }
@@ -176,9 +194,13 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         player: trmnl::App::start(),
         monitor: ServiceMonitor::default(),
         clock: super::services::time::Clock::open(),
+        standby: suspend::Standby::default(),
         flash_requested: false,
     };
     board.session.enable_flash_mode();
+    board
+        .session
+        .set_navigation_hidden(NavigationSettings::hidden());
     board.catalog();
     let mut setup = setup::Setup::open();
     let input = touch::Reader::start(sensor, start)?;
@@ -190,10 +212,6 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     loop {
         let elapsed = start.elapsed();
         let ms = elapsed.as_millis() as u64;
-        board.radio.poll_console();
-        if setup.poll(&mut board) || crate::drivers::usb::host_connected() {
-            idle.activity(ms);
-        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -203,14 +221,20 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
             std::mem::swap(&mut reader.events, &mut batch);
             !reader.stream.idle()
         };
+        let host = crate::drivers::usb::host_connected();
+        if touching || !batch.is_empty() || host {
+            board.standby.resume(&mut board.player);
+            idle.activity(ms);
+        }
+        board.radio.poll_console();
+        if setup.poll(&mut board) {
+            board.standby.resume(&mut board.player);
+            idle.activity(ms);
+        }
         for (at, gesture) in batch.drain(..) {
             let effect = board.session.gesture(gesture);
             burst.record(at, board.session.navigating());
-            board.dispatch(effect, now)?;
-            idle.activity(ms);
-        }
-        if touching {
-            idle.activity(ms);
+            board.dispatch(effect, now, elapsed)?;
         }
         board.update(now, elapsed)?;
         let requested = reboot::pending();
@@ -265,9 +289,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         }
         panel.preview(response == Response::Preview && board.session.navigating());
         if let Some(frame) = board.session.next_frame(elapsed) {
-            ui.set_status(frame.status);
-            ui.set_toast(frame.toast);
-            ui.present(&mut panel, Some(frame.screen), frame.scene_changed)?;
+            ui.present_frame(&mut panel, frame)?;
             if first_frame {
                 first_frame = false;
                 println!("MINTLEY X READY");
@@ -282,26 +304,55 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         if !touching
             && !ssh::active()
             && !setup.shell_active()
-            && let Some(delay) = idle.sleep_ms(ms, now, board.device.next_refresh_at_ms(), explicit)
+            && !board.standby.joining()
+            && let Ok(work) = trmnl::WORK.try_lock()
         {
-            // Hold the sensor exclusively from wake arming through resume.
-            let mut reader = input.lock().unwrap();
-            if !reader.events.is_empty() || !reader.stream.idle() {
+            // A display update can straddle the next scheduled network job.
+            if board.standby.parked && work.is_some_and(|job| job.network && job.at_ms <= now + 500)
+            {
+                board.standby.resume_for_job(&mut board.player);
+                idle.defer(ms);
                 continue;
             }
-            match suspend::sleep(&mut reader.sensor, &mut panel, &mut board.radio, delay) {
-                Ok(suspend::Wake::Touch) => {
-                    reader.stream.wait_for_release();
-                    idle.activity(start.elapsed().as_millis() as u64);
+            if let Some(plan) = idle.plan(
+                ms,
+                now,
+                board.device.next_refresh_at_ms(),
+                explicit,
+                board.session.clock_visible(),
+                *work,
+            ) {
+                let mut reader = input.lock().unwrap();
+                if !reader.events.is_empty() || !reader.stream.idle() {
+                    continue;
                 }
-                Ok(suspend::Wake::Timer) => {}
-                Err(error) => {
-                    eprintln!("Sleep deferred ({error})");
-                    idle.activity(ms);
+                let wake = board.standby.sleep(
+                    &mut reader.sensor,
+                    &mut panel,
+                    &mut board.radio,
+                    plan.delay_ms,
+                );
+                let woke_ms = start.elapsed().as_millis() as u64;
+                match wake {
+                    Ok(suspend::Wake::Touch) => {
+                        reader.stream.wait_for_release();
+                        idle.activity(woke_ms);
+                        board.standby.resume(&mut board.player);
+                    }
+                    Ok(suspend::Wake::Timer) if plan.resume_wifi => {
+                        board.standby.resume_for_job(&mut board.player);
+                        idle.defer(woke_ms);
+                    }
+                    Ok(suspend::Wake::Timer) => {}
+                    Err(error) => {
+                        eprintln!("Sleep deferred ({error})");
+                        board.standby.resume(&mut board.player);
+                        idle.defer(woke_ms);
+                    }
                 }
-            }
-            if explicit {
-                board.event(now, Event::ToggleSleep)?;
+                if explicit {
+                    board.event(now, Event::ToggleSleep)?;
+                }
             }
         }
         thread::sleep(Duration::from_millis(10));

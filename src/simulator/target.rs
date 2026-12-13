@@ -48,6 +48,13 @@ impl Target {
                 native_event(device, session, now_ms, event)?
             }
             (Self::Esp(emu), Effect::Device(event)) => emu.send_event(event)?,
+            (Self::Esp(emu), Effect::HideNavigation(hidden)) => {
+                emu.send_app(&format!("~hide-nav {}\n", u8::from(hidden)))?;
+            }
+            (Self::Native(device), Effect::HideNavigation(hidden)) => {
+                device.storage().save_navigation(hidden)?;
+                session.set_navigation_hidden(hidden);
+            }
             (Self::Esp(emu), Effect::Radio(command)) => emu.send_app(&command.encode())?,
             (Self::Esp(emu), Effect::Trmnl(command)) => emu.send_app(&command)?,
             (Self::Esp(emu), Effect::Run(id)) => {

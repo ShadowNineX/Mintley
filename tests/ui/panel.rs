@@ -5,7 +5,11 @@ use embedded_graphics::{
     prelude::*,
 };
 use mintley::drivers::display::{DisplayDriver, FrameUpdate, HEIGHT, WIDTH};
-use mintley::os::{display::Bitmap, status::DeviceStatus, timer::View};
+use mintley::os::{
+    display::{Bitmap, Rotation},
+    status::DeviceStatus,
+    timer::View,
+};
 use mintley::ui::{
     AppCard, AppCardKind, AppTile, AppView, AppsView, Control, HomeView, KeyRow, Panel,
     SettingsView,
@@ -23,7 +27,6 @@ struct PanelProbe {
     status_divider_pixels: u32,
     wifi_ink: u32,
     percent_pixels: Vec<Gray4>,
-    app_corners: [Option<Gray4>; 4],
     top_center: Option<Gray4>,
     center: Option<Gray4>,
     toast_sample: Option<Gray4>,
@@ -82,11 +85,6 @@ impl DrawTarget for PanelProbe {
             }
             if point.y < 66 && ((WIDTH as i32 - 52)..(WIDTH as i32 - 32)).contains(&point.x) {
                 self.percent_pixels.push(color);
-            }
-            if matches!(point.y, 68 | 1287) && (point.x == 0 || point.x == WIDTH as i32 - 1) {
-                let row = usize::from(point.y == 1287);
-                let column = usize::from(point.x != 0);
-                self.app_corners[row * 2 + column] = Some(color);
             }
             if point.x == WIDTH as i32 / 2 {
                 match point.y {
@@ -333,29 +331,131 @@ fn panel_renders_focus_and_keyboard_text() {
     assert_eq!(strong.percent_pixels, offline.percent_pixels);
 
     let bitmap = Bitmap::from_gray4(4, 3, &[0; 6]).unwrap();
-    for (fullscreen, expected_top) in [(false, Gray4::WHITE), (true, Gray4::BLACK)] {
-        let mut surface = PanelProbe::default();
+    // A black slide makes both stretching and stale margins easy to detect.
+    for (slide, fullscreen, left, top, width, height) in [
+        (bitmap, false, 122, 68, 1627, 1220),
+        (bitmap, true, 0, 0, 1872, 1404),
+        (
+            bitmap.rotated(Rotation::Clockwise),
+            false,
+            478,
+            68,
+            915,
+            1220,
+        ),
+        (
+            Bitmap::from_gray4(16, 9, &[0; 72]).unwrap(),
+            false,
+            0,
+            151,
+            1872,
+            1053,
+        ),
+    ] {
+        let mut surface = PanelProbe {
+            capture: Some(vec![127; (WIDTH * HEIGHT) as usize]),
+            ..Default::default()
+        };
+        // Each probe starts with a fresh buffer, including the status bar.
+        panel.set_status(DeviceStatus::at(width as u64 * 60_000, 0, Some(100), true));
         panel
             .render_app(
                 &mut surface,
                 AppView {
                     title: "Test app".into(),
                     message: "",
-                    bitmap: Some(bitmap),
+                    bitmap: Some(slide),
                     fullscreen,
                     controls: ["Home", "Next", "Settings"],
                 },
             )
             .unwrap();
+        let expected_top = if fullscreen {
+            Gray4::BLACK
+        } else {
+            Gray4::WHITE
+        };
         assert_eq!(surface.top_center, Some(expected_top));
         assert_eq!(surface.center, Some(Gray4::BLACK));
-        assert_eq!(surface.app_corners, [Some(Gray4::BLACK); 4]);
+        let frame = surface.capture.as_ref().unwrap();
+        let rows = if fullscreen { 0..1404 } else { 68..1288 };
+        for y in rows {
+            let row = &frame[y * WIDTH as usize..(y + 1) * WIDTH as usize];
+            if (top..top + height).contains(&y) {
+                assert!(row[..left].iter().all(|&p| p == 255), "left edge at {y}");
+                assert!(
+                    row[left..left + width].iter().all(|&p| p == 0),
+                    "image at {y}"
+                );
+                assert!(
+                    row[left + width..].iter().all(|&p| p == 255),
+                    "right edge at {y}"
+                );
+            } else {
+                assert!(row.iter().all(|&p| p == 255), "horizontal margin at {y}");
+            }
+        }
         if !fullscreen {
             assert_eq!(surface.status_divider_pixels, WIDTH);
             assert_footer_alignment(&surface, "TRMNL playback");
         }
     }
 
+    // Hide the labels globally, keeping the clock and touchbar. The four
+    // source corners must all survive downscaling to 1781 x 1336.
+    panel.set_navigation_hidden(true);
+    let mut menu = PanelProbe::default();
+    panel
+        .render_settings(&mut menu, SettingsView::default())
+        .unwrap();
+    assert_eq!(menu.footer_labels, [None; 3]);
+    assert_eq!(menu.status_divider_pixels, WIDTH);
+    let mut pixels = vec![0; (WIDTH * HEIGHT / 2) as usize];
+    let end = pixels.len() - 1;
+    pixels[0] = 1;
+    pixels[(WIDTH / 2 - 1) as usize] = 0x20;
+    pixels[end + 1 - WIDTH as usize / 2] = 3;
+    pixels[end] = 0x40;
+    let mut surface = PanelProbe {
+        capture: Some(vec![127; (WIDTH * HEIGHT) as usize]),
+        ..Default::default()
+    };
+    let app_frame = |minute, status_only| mintley::os::session::Frame {
+        screen: mintley::ui::Screen::App(AppView {
+            title: "TRMNL".into(),
+            message: "",
+            bitmap: Bitmap::from_gray4(WIDTH, HEIGHT, &pixels),
+            fullscreen: false,
+            controls: ["Home", "Next", "Settings"],
+        }),
+        navigation_hidden: true,
+        status_only,
+        scene_changed: !status_only,
+        status: DeviceStatus::at(minute, 0, Some(100), true),
+        toast: "",
+    };
+    panel
+        .present_frame(&mut surface, app_frame(0, false))
+        .unwrap();
+    let frame = surface.capture.as_ref().unwrap();
+    let pixel = |x: usize, y: usize| frame[y * WIDTH as usize + x];
+    assert_eq!(
+        [
+            pixel(45, 68),
+            pixel(1825, 68),
+            pixel(45, 1403),
+            pixel(1825, 1403)
+        ],
+        [17, 34, 51, 68]
+    );
+    assert_eq!([pixel(44, 700), pixel(1826, 700)], [255; 2]);
+    let mut clock = PanelProbe::default();
+    panel
+        .present_frame(&mut clock, app_frame(60_000, true))
+        .unwrap();
+    assert!(clock.drawn > 0 && clock.drawn <= WIDTH as usize * 68);
+    assert!(clock.center.is_none());
+    panel.set_navigation_hidden(false);
     panel.set_toast("Notes ready");
     let mut surface = PanelProbe::default();
     panel

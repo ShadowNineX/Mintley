@@ -16,6 +16,17 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn navigation_hidden(&self) -> bool {
+        fs::read(suffixed(&self.path, ".hide-nav")).is_ok_and(|value| value == b"1")
+    }
+
+    pub fn save_navigation(&self, hidden: bool) -> io::Result<()> {
+        fs::write(
+            suffixed(&self.path, ".hide-nav"),
+            if hidden { b"1" } else { b"0" },
+        )
+    }
+
     pub fn open(path: PathBuf) -> io::Result<Self> {
         if path.file_name().is_none() {
             return Err(io::Error::new(

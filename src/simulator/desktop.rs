@@ -28,6 +28,9 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
     let mut panel = Panel::new(move || monotonic_start.elapsed())
         .map_err(|error| io::Error::other(error.to_string()))?;
     let mut session = Session::default();
+    if let Target::Native(device) = &target {
+        session.set_navigation_hidden(device.storage().navigation_hidden());
+    }
     let mut burst = NavigationBurst::default();
     let mut last_gesture = None;
     let mut title = target.title(last_gesture, session.is_asleep());
@@ -101,11 +104,7 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
             session.next_frame(elapsed)
         };
         let changed = match frame {
-            Some(frame) => {
-                panel.set_status(frame.status);
-                panel.set_toast(frame.toast);
-                panel.present(&mut display_driver, Some(frame.screen), frame.scene_changed)?
-            }
+            Some(frame) => panel.present_frame(&mut display_driver, frame)?,
             None => panel.present(&mut display_driver, None, false)?,
         };
         if size.0 > 0 && size.1 > 0 && (changed || presented_size != size) {

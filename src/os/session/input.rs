@@ -22,6 +22,7 @@ pub enum Effect {
     Close,
     Remove(UserAppId),
     EnterFlashMode,
+    HideNavigation(bool),
 }
 
 impl Session {
@@ -223,6 +224,7 @@ impl Session {
         match self.settings.input(input) {
             SettingsNav::Back => self.layer = Layer::Foreground,
             SettingsNav::ConfirmFlash => self.layer = Layer::ConfirmFlash,
+            SettingsNav::HideNavigation(hidden) => return Effect::HideNavigation(hidden),
             SettingsNav::Storage => {
                 self.layer = Layer::Storage;
                 self.requested_resources = false;

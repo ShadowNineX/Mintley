@@ -79,6 +79,7 @@ pub enum Report {
     Chord(Chord, ChordGesture),
     Status(DeviceStatus),
     Resources(Resources),
+    NavigationHidden(bool),
 }
 
 impl Display for Report {
@@ -95,6 +96,7 @@ impl Display for Report {
                 "MINTLEY CHORD {}",
                 char::from(encode_chord(*chord, *kind))
             ),
+            Self::NavigationHidden(hidden) => write!(out, "MINTLEY HIDE-NAV {}", u8::from(*hidden)),
             Self::Resources(stats) => write!(
                 out,
                 "MINTLEY RESOURCES {} {} {} {} {} {}",
@@ -155,6 +157,8 @@ pub fn decode_report(line: &str) -> Option<Report> {
         return Some(Report::Chord(chord, kind));
     }
     match body {
+        "HIDE-NAV 0" => return Some(Report::NavigationHidden(false)),
+        "HIDE-NAV 1" => return Some(Report::NavigationHidden(true)),
         "POWER ASLEEP" => return Some(Report::Power { asleep: true }),
         "POWER AWAKE" => return Some(Report::Power { asleep: false }),
         "FRAME READY" => return Some(Report::Frame(View::Ready)),

@@ -4,6 +4,19 @@ const IDLE_MS: u64 = 30_000;
 const MIN_SLEEP_MS: u64 = 500;
 const MINUTE: u64 = 60_000;
 
+/// Wall-clock time of the next app refresh, if the app can currently run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WakeJob {
+    pub at_ms: u64,
+    pub network: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SleepPlan {
+    pub delay_ms: u64,
+    pub resume_wifi: bool,
+}
+
 #[derive(Default)]
 pub struct Idle {
     awake_until: u64,
@@ -14,21 +27,46 @@ impl Idle {
         self.awake_until = monotonic_ms.saturating_add(IDLE_MS);
     }
 
+    /// Briefly defer sleep for a busy peripheral, without treating it as user input.
+    pub fn defer(&mut self, monotonic_ms: u64) {
+        self.awake_until = self.awake_until.max(monotonic_ms.saturating_add(1_000));
+    }
+
     /// Keep input and explicit sleep separate from the adjustable wall clock.
     /// A timer wake updates the display without starting another idle period.
-    pub fn sleep_ms(
+    pub fn plan(
         &self,
         monotonic_ms: u64,
         now: u64,
         next_timer: Option<u64>,
         explicit: bool,
-    ) -> Option<u64> {
+        clock_visible: bool,
+        job: Option<WakeJob>,
+    ) -> Option<SleepPlan> {
         if !explicit && monotonic_ms < self.awake_until {
             return None;
         }
-        let minute = MINUTE - now % MINUTE;
-        let wait = next_timer.map_or(minute, |due| minute.min(due.saturating_sub(now)));
-        (wait >= MIN_SLEEP_MS).then_some(wait)
+        // No minute wake for an invisible or unset clock. Recheck at least
+        // hourly even if a fullscreen frame has no scheduled work.
+        let mut wait = if clock_visible {
+            MINUTE - now % MINUTE
+        } else {
+            60 * MINUTE
+        };
+        if let Some(timer) = next_timer {
+            wait = wait.min(timer.saturating_sub(now));
+        }
+        let mut resume_wifi = false;
+        if let Some(job) = job
+            && job.at_ms.saturating_sub(now) <= wait
+        {
+            wait = job.at_ms.saturating_sub(now);
+            resume_wifi = job.network;
+        }
+        (wait >= MIN_SLEEP_MS).then_some(SleepPlan {
+            delay_ms: wait,
+            resume_wifi,
+        })
     }
 }
 

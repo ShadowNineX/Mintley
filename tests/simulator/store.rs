@@ -24,8 +24,22 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.state());
         let _ = fs::remove_file(suffixed(&self.state(), ".lock"));
+        let _ = fs::remove_file(suffixed(&self.state(), ".hide-nav"));
         let _ = fs::remove_dir(&self.0);
     }
+}
+
+#[test]
+fn navigation_setting_survives_a_restart_independently_of_the_timer() {
+    let dir = TestDir::new();
+    let store = Store::open(dir.state()).unwrap();
+    assert!(!store.navigation_hidden());
+    store.save_navigation(true).unwrap();
+    drop(store);
+    let store = Store::open(dir.state()).unwrap();
+    assert!(store.navigation_hidden());
+    store.save_navigation(false).unwrap();
+    assert!(!store.navigation_hidden());
 }
 
 #[test]

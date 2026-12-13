@@ -1,6 +1,7 @@
 import "fonts/AtkinsonHyperlegible-Regular.ttf";
 import "fonts/AtkinsonHyperlegible-Bold.ttf";
-import { Ink, TouchFooter } from "theme.slint";
+import { Ink, TouchFooter, Navigation } from "theme.slint";
+export { Navigation } from "theme.slint";
 import { AppCard, HomeScreen } from "home.slint";
 import { AppTile, AppsScreen } from "apps.slint";
 import { StatusBar } from "status-bar.slint";
@@ -146,6 +147,7 @@ export component FocusPanel inherits Window {
 
         Rectangle {
             height: 168px;
+            visible: !Navigation.hidden;
             Rectangle {
                 x: 132px;
                 y: 0px;
@@ -278,7 +280,7 @@ export component FocusPanel inherits Window {
     if root.toast-label != "" : Rectangle {
         width: root.toast-width;
         x: (parent.width - self.width) / 2;
-        y: root.surface == Surface.app && root.app-fullscreen ? root.toast-fullscreen-top : root.toast-windowed-top;
+        y: Navigation.hidden || (root.surface == Surface.app && root.app-fullscreen) ? root.toast-fullscreen-top : root.toast-windowed-top;
         height: root.toast-height;
         border-radius: 12px;
         background: Ink.strong;

@@ -1,4 +1,4 @@
-import { Ink, TouchFooter } from "theme.slint";
+import { Ink, TouchFooter, Navigation } from "theme.slint";
 import { Card } from "home.slint";
 
 export struct AppTile {
@@ -79,6 +79,7 @@ export component AppsScreen inherits Rectangle {
     }
     Rectangle {
         x: root.margin;
+        visible: !Navigation.hidden;
         y: 1251px;
         width: parent.width - 2 * root.margin;
         height: 3px;

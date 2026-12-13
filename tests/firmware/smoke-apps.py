@@ -546,6 +546,8 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY TRMNL STATE offline")
                 assert (display_requests, image_requests) == (4, 2)
             async with emulator(state, "trmnl-byos-restart", "--wifi") as console:
+                await console.send("~hide-nav 1")
+                await console.expect("MINTLEY HIDE-NAV 1")
                 if not any("MINTLEY RADIO WIFI STATE connected" in line for line in console.recent):
                     await console.expect("MINTLEY RADIO WIFI STATE connected", prefix=True)
                 await console.send("^o")
@@ -563,6 +565,9 @@ async def smoke_trmnl():
                 await console.send("^device-token mintley-local-test-fixture")
                 await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
         async with emulator(state, "trmnl-restart") as console:
+            await console.expect("MINTLEY HIDE-NAV 1")
+            await console.send("~hide-nav 0")
+            await console.expect("MINTLEY HIDE-NAV 0")
             await console.send("^identity")
             await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
             await console.send("^o")

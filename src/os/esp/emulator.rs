@@ -23,6 +23,10 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     let mut monitor = ServiceMonitor::default();
     let mut display_status = None;
     println!("{}", wire::READY);
+    println!(
+        "{}",
+        Report::NavigationHidden(storage::NavigationSettings::hidden())
+    );
     apps.report_status();
 
     loop {

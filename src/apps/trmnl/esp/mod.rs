@@ -32,7 +32,8 @@ const VERSION_HEADER: &CStr =
     };
 const MAX_COMMAND: usize = 1024;
 #[cfg(feature = "trmnl-x")]
-pub(crate) static WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static WORK: std::sync::Mutex<Option<mintley::os::power::WakeJob>> =
+    std::sync::Mutex::new(None);
 const CACHE_HEADER: usize = 9;
 const CACHE_LIMIT: usize = 400 * 1024;
 const CACHE: &str = "/var/lib/trmnl/screen.cache";
@@ -83,6 +84,13 @@ impl App {
         {
             self.system = system;
         }
+    }
+
+    /// The radio may have slept through a worker timeout. Always deliver
+    /// the first live service snapshot after resuming, even for the same AP.
+    #[cfg(feature = "trmnl-x")]
+    pub fn resumed(&mut self) {
+        self.system.awake = false;
     }
 
     #[cfg(not(feature = "trmnl-x"))]
@@ -239,12 +247,29 @@ impl Player {
                 Some(command)
             };
             #[cfg(feature = "trmnl-x")]
-            let _work = WORK.lock().unwrap();
+            let mut work = WORK.lock().unwrap();
             if let Some(command) = command {
                 self.handle(command);
             }
+            // A timer can expire before the physical radio has rejoined.
+            // Wait for the OS to publish connectivity instead of failing
+            // this check-in and pushing the playlist deadline back.
+            #[cfg(feature = "trmnl-x")]
+            if self.can_refresh() && self.preferences.source.requires_wifi() && !network::online() {
+                self.system.wifi_online = false;
+                // Leave the deadline visible to the power manager until
+                // the resumed radio posts a fresh connectivity report.
+                continue;
+            }
             if self.can_refresh() && self.next.is_due(now_ms()) {
                 self.refresh(None);
+            }
+            #[cfg(feature = "trmnl-x")]
+            {
+                *work = self.can_refresh().then(|| mintley::os::power::WakeJob {
+                    at_ms: self.next.deadline_ms(),
+                    network: self.preferences.source.requires_wifi(),
+                });
             }
         }
     }

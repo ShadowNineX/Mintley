@@ -144,7 +144,7 @@ fn flash_mode_needs_board_support_and_a_visible_confirmation() {
             .any(|c| c.label == "System")
     );
     session.enable_flash_mode();
-    for _ in 0..4 {
+    for _ in 0..5 {
         assert_eq!(session.gesture(Gesture::Tap(Zone::Right)), Effect::None);
     }
     assert_eq!(session.gesture(Gesture::Tap(Zone::Center)), Effect::None);
@@ -525,6 +525,64 @@ fn trmnl_pairing_shows_the_device_address_failure_and_saved_id() {
             );
         }
     }
+}
+
+#[test]
+fn navigation_visibility_is_global_and_never_disables_touch() {
+    let mut session = Session::default();
+    session.enable_flash_mode();
+    let _ = session.input(Input::Connectivity);
+    let _ = session.input(Input::Move(4));
+    assert_eq!(session.input(Input::Select), Effect::HideNavigation(true));
+    session.set_navigation_hidden(true);
+    let frame = session.next_frame(NOW).unwrap();
+    assert!(frame.navigation_hidden);
+    let Screen::Settings(page) = frame.screen else {
+        panic!()
+    };
+    let row = page
+        .controls
+        .iter()
+        .find(|row| row.action == page.focus)
+        .unwrap();
+    assert_eq!(row.label, "Hide navigation bar");
+    assert!(row.checked && row.toggle);
+    let _ = session.input(Input::Back);
+    assert!(session.next_frame(NOW).unwrap().navigation_hidden);
+    let _ = session.gesture(Gesture::Tap(Zone::Right));
+    let _ = session.gesture(Gesture::Tap(Zone::Center));
+    let _ = session.input(Input::Move(4));
+    assert_eq!(
+        session.gesture(Gesture::Tap(Zone::Center)),
+        Effect::HideNavigation(false)
+    );
+    session.set_navigation_hidden(false);
+    assert!(!session.next_frame(NOW).unwrap().navigation_hidden);
+}
+
+#[test]
+fn clock_wakes_retain_the_player_and_real_link_changes_redraw_it() {
+    let mut session = paired_player(true);
+    let _ = session.input(Input::Back);
+    assert!(!session.next_frame(NOW).unwrap().status_only);
+    assert!(session.clock_visible());
+    session.timer_status(DeviceStatus::at(60_000, 0, Some(99), false));
+    let frame = session.next_frame(NOW).unwrap();
+    assert!(frame.status_only && frame.status.wifi_online());
+    assert!(session.next_frame(NOW).is_none());
+    session.status(DeviceStatus::at(60_000, 0, Some(99), false));
+    let frame = session.next_frame(NOW).unwrap();
+    assert!(!frame.status_only && !frame.status.wifi_online());
+    session.status(DeviceStatus::at(60_000, 0, Some(99), true));
+    session.trmnl(wire::Report::Preferences {
+        source: Source::Cloud,
+        seconds: 900,
+        fullscreen: true,
+    });
+    session.next_frame(NOW).unwrap();
+    assert!(!session.clock_visible());
+    session.timer_status(DeviceStatus::at(120_000, 0, Some(98), false));
+    assert!(session.next_frame(NOW).is_none());
 }
 
 #[test]

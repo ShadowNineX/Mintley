@@ -79,6 +79,27 @@ impl TimerStorage for FlashStorage {
     }
 }
 
+pub struct NavigationSettings;
+
+impl NavigationSettings {
+    const KEY: &str = "hide_nav";
+
+    pub fn hidden() -> bool {
+        Preferences::open("mintley")
+            .and_then(|prefs| prefs.key(Self::KEY).get::<bool>())
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+    }
+
+    pub fn save(hidden: bool) -> io::Result<()> {
+        Preferences::open("mintley")?
+            .key(Self::KEY)
+            .set(hidden)
+            .map(|_| ())
+    }
+}
+
 pub struct KeyboardSettings;
 
 impl KeyboardSettings {

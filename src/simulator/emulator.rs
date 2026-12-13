@@ -168,6 +168,9 @@ impl Emulator {
                 Message::Report(Report::Chord(..)) => (),
                 Message::Report(Report::Status(status)) => session.status(status),
                 Message::Report(Report::Resources(resources)) => session.resources(resources),
+                Message::Report(Report::NavigationHidden(hidden)) => {
+                    session.set_navigation_hidden(hidden)
+                }
                 Message::Radio(report) => session.radio(report),
                 Message::App(report) => {
                     self.receive_app(report)?;

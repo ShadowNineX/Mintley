@@ -28,6 +28,16 @@ impl Settings {
             &self.storage_summary(),
             self.available,
         ));
+        controls.push(Control {
+            toggle: true,
+            checked: self.navigation_hidden,
+            ..control(
+                super::NAVIGATION,
+                "Hide navigation bar",
+                "Touchbar gestures stay active",
+                true,
+            )
+        });
         if self.flash_mode {
             controls.push(control(SYSTEM, "System", "Enter flash mode", true));
         }

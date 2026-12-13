@@ -12,6 +12,17 @@ use crate::os::{
 };
 
 fn service(line: &str, asleep: bool) -> bool {
+    if matches!(line, "hide-nav 0" | "hide-nav 1") {
+        use super::storage::NavigationSettings;
+        if !asleep && NavigationSettings::save(line == "hide-nav 1").is_err() {
+            println!("MINTLEY ERROR saving navigation setting");
+        }
+        println!(
+            "{}",
+            wire::Report::NavigationHidden(NavigationSettings::hidden())
+        );
+        return true;
+    }
     if line == "app-local-http" {
         super::packages::enable_local_http();
         return true;

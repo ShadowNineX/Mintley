@@ -84,6 +84,7 @@ pub struct Session {
     toast: Option<(Box<Toast>, Duration)>,
     asleep: bool,
     dirty: bool,
+    status_dirty: bool,
     presented: Option<(Scene, Layer)>,
 }
 
@@ -157,15 +158,39 @@ impl Session {
             }
     }
 
+    pub fn clock_visible(&self) -> bool {
+        self.status.minute.is_some()
+            && !(self.layer == Layer::Foreground
+                && matches!(self.scene, Scene::Player(_))
+                && self.trmnl.fullscreen())
+    }
+
+    pub fn set_navigation_hidden(&mut self, hidden: bool) {
+        if self.settings.navigation_hidden != hidden {
+            self.settings.navigation_hidden = hidden;
+            self.dirty = true;
+        }
+    }
+
+    /// Keep the last link indication while both radios are deliberately off.
+    /// No app should be told to reconnect on a clock-only wake.
+    pub fn timer_status(&mut self, mut status: DeviceStatus) {
+        status.wifi_bars = self.status.wifi_bars;
+        self.status(status);
+    }
+
     pub fn status(&mut self, status: DeviceStatus) {
         if self.status != status {
             let fullscreen = self.trmnl.fullscreen();
+            let link_changed = self.status.wifi_online() != status.wifi_online();
             self.trmnl.set_wifi_online(status.wifi_online());
             self.status = status;
-            self.dirty |= !(self.layer == Layer::Foreground
-                && matches!(self.scene, Scene::Player(_))
-                && fullscreen
-                && self.trmnl.fullscreen());
+            if self.layer == Layer::Foreground && matches!(self.scene, Scene::Player(_)) {
+                self.dirty |= link_changed && !(fullscreen && self.trmnl.fullscreen());
+                self.status_dirty |= !self.trmnl.fullscreen();
+            } else {
+                self.dirty = true;
+            }
         }
     }
 

@@ -136,6 +136,38 @@ impl Panel {
         self.component.set_toast_label(message.into());
     }
 
+    pub fn set_navigation_hidden(&self, hidden: bool) {
+        self.component.global::<Navigation>().set_hidden(hidden);
+    }
+
+    pub fn present_frame<D: DisplayDriver>(
+        &mut self,
+        driver: &mut D,
+        frame: crate::os::session::Frame<'_>,
+    ) -> Result<bool, D::Error>
+    where
+        D::Target: DrawTarget<Color = Gray4, Error = D::Error>,
+    {
+        self.set_status(frame.status);
+        self.set_navigation_hidden(frame.navigation_hidden);
+        self.set_toast(frame.toast);
+        if frame.status_only {
+            // Both display drivers retain the previous bitmap. Protect it
+            // even if Slint asks to repaint more than the changed labels.
+            let bar = Rectangle::new(
+                Point::zero(),
+                Size::new(WIDTH, crate::drivers::display::STATUS_HEIGHT),
+            );
+            let drawn = self.draw(&mut driver.target().clipped(&bar))?;
+            return driver.present(if drawn {
+                FrameUpdate::Content
+            } else {
+                FrameUpdate::Unchanged
+            });
+        }
+        self.present(driver, Some(frame.screen), frame.scene_changed)
+    }
+
     pub fn present<D>(
         &mut self,
         driver: &mut D,
@@ -186,6 +218,7 @@ impl Panel {
                 target,
                 bitmap,
                 view.fullscreen,
+                self.component.global::<Navigation>().get_hidden(),
                 !self.component.get_toast_label().is_empty(),
             )?;
             Ok(true)

@@ -10,6 +10,8 @@ pub struct Frame<'a> {
     pub status: DeviceStatus,
     pub toast: &'a str,
     pub scene_changed: bool,
+    pub navigation_hidden: bool,
+    pub status_only: bool,
 }
 
 impl Session {
@@ -25,9 +27,11 @@ impl Session {
         }
         let visible = (self.scene, self.layer);
         let scene_changed = self.presented != Some(visible);
-        if !scene_changed && !self.dirty {
+        if !scene_changed && !self.dirty && !self.status_dirty {
             return None;
         }
+        let status_only = self.status_dirty && !scene_changed && !self.dirty;
+        self.status_dirty = false;
         self.presented = Some(visible);
         self.dirty = false;
         let screen = match self.layer {
@@ -62,6 +66,8 @@ impl Session {
         };
         Some(Frame {
             scene_changed,
+            navigation_hidden: self.settings.navigation_hidden,
+            status_only,
             screen,
             status: self.status,
             toast: self.toast.as_ref().map_or("", |(toast, _)| toast.text()),

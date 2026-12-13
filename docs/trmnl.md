@@ -8,7 +8,17 @@ Open **TRMNL** from Mintley Home. The left touch zone goes Home, the center adva
 | TRMNL Cloud | Your existing TRMNL playlist, schedules, and presentation settings | Next check-in time returned by TRMNL |
 | Custom server | A Display API-compatible server you provide | Next check-in time returned by that server |
 
-Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Images with the panel's 4:3 proportions fill the area between the status bar and footer. Portrait and other image shapes fit proportionally. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. A repeated server filename reuses the loaded image. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
+Local is the default and plays without Wi-Fi. Copy screens into the `trmnl/` directory in the Mintley SFTP workspace. Numbered filenames control their order. Mintley centers the whole slide in the available area and preserves its proportions. Extra space stays white. Mintley displays 16 grayscale levels and retains the current image during failures and schedule-only replies. A repeated server filename reuses the loaded image. **Fullscreen** hides the status bar and footer. **Image rotation** turns the image in 90° steps. Both settings persist.
+
+For a 1872 × 1404 slide, the visible bars determine the image size.
+
+| Display mode | Centered slide | Visible bars |
+| --- | --- | --- |
+| Default | 1627 × 1220 | Status and navigation |
+| **Settings → Hide navigation bar** | 1781 × 1336 | Status only |
+| **TRMNL → Fullscreen** | 1872 × 1404 | None |
+
+The navigation setting applies across Mintley. The black touchbar still works. A clock or signal update only redraws the status strip over the retained slide.
 
 When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. For first-time setup, select **Pair with website** yourself after returning.
 

@@ -24,6 +24,7 @@ const POWER: i32 = 8;
 const FORGET: i32 = 9;
 const FIRST_RESULT: i32 = 10;
 const STORAGE: i32 = 100;
+const NAVIGATION: i32 = 101;
 const APP_SETTINGS: i32 = 200;
 
 pub struct Settings {
@@ -33,6 +34,7 @@ pub struct Settings {
     in_menu: bool,
     available: bool,
     pub(crate) flash_mode: bool,
+    pub(crate) navigation_hidden: bool,
     focus: i32,
     page: usize,
     password: Option<Password>,
@@ -50,6 +52,7 @@ impl Default for Settings {
             in_menu: true,
             available: true,
             flash_mode: false,
+            navigation_hidden: false,
             focus: WIFI,
             page: 0,
             password: None,
@@ -65,6 +68,7 @@ pub enum Navigation {
     None,
     Back,
     ConfirmFlash,
+    HideNavigation(bool),
     Storage,
     Open(AppId),
     Command(Command),
@@ -87,6 +91,9 @@ impl Settings {
             }
             if self.focus == STORAGE && input.activates() {
                 return Navigation::Storage;
+            }
+            if self.focus == NAVIGATION && input.activates() {
+                return Navigation::HideNavigation(!self.navigation_hidden);
             }
             if input.activates()
                 && let Some(app) = self.selected_app_settings()

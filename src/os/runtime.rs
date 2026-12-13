@@ -39,6 +39,10 @@ impl<S: TimerStorage> Device<S> {
         self.timer.is_none()
     }
 
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
     pub fn next_refresh_at_ms(&self) -> Option<u64> {
         self.next_refresh_at_ms
     }

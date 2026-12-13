@@ -1,4 +1,4 @@
-import { Ink, TouchFooter } from "theme.slint";
+import { Ink, TouchFooter, Navigation } from "theme.slint";
 export enum AppCardKind { timer, settings, trmnl, apps }
 export struct AppCard { label: string, kind: AppCardKind, action: int }
 
@@ -186,6 +186,7 @@ export component HomeScreen inherits Rectangle {
 
     Rectangle {
         x: root.margin;
+        visible: !Navigation.hidden;
         y: 1251px;
         width: parent.width - 2 * root.margin;
         height: 3px;
