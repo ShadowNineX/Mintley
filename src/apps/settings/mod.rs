@@ -1,18 +1,14 @@
-mod network;
 mod password;
 #[cfg(test)]
 #[path = "../../../tests/apps/settings.rs"]
 mod tests;
 mod view;
-mod wire;
 
+pub use crate::os::radio::{Command, Phase, Radio, Report};
+use crate::os::radio::{Item, Network};
 use crate::os::{apps::AppId, navigation::NavigationInput as Input, touch::Zone};
-use network::Network;
-pub use network::Phase;
 use password::Password;
 use view::control;
-use wire::Item;
-pub use wire::{Command, Radio, Report};
 
 const PAGE_SIZE: usize = 6;
 const BACK: i32 = 0;

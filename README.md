@@ -124,6 +124,8 @@ Run `python3 tests/firmware/smoke-apps.py` for Wasm app persistence and fault is
 
 With Bumble 0.0.236 available to Python, run `python3 tests/firmware/smoke-radio.py` in Linux or WSL. The test fetches the HTTP probe through the virtual Wi-Fi link, then discovers Mintley, connects, and reads its BLE Device Name through the TCP HCI backend. Run `python3 tests/firmware/smoke-settings.py` to verify scanning, connecting, and disconnecting as a Wi-Fi station and BLE central. Repeat with `--secure-wifi` for US password entry or `--swedish-wifi` for UTF-8 password entry and layout persistence across restart.
 
+Run `python3 tests/firmware/smoke-console.py` in the same Bumble environment to test an interactive SSH terminal, Tab completion, Wi-Fi scanning, protection against cutting the SSH connection, and Bluetooth power and connection commands with a virtual sensor. This uses a temporary flash image and a local test key.
+
 ## Project layout
 
 The main `mintley` package contains the shared OS and desktop simulator. The SDK and installable Clock app are workspace members. The Xtensa firmware has a separate manifest and lockfile for its toolchain.
@@ -160,7 +162,7 @@ With Mintley running, use PowerShell at the project root. Only one terminal can 
 & .\target\esp-tools\windows\Scripts\python.exe -B .\firmware\tools\usb_shell.py --port COM3
 ```
 
-The [USB admin console](docs/hardware.md#windows-usb-shell) requires physical access and no password. Use `exit` and Ctrl+] before flashing. See [app-only updates and stock recovery](docs/hardware.md#updating-mintley-or-restoring-stock).
+The [USB admin console](docs/hardware.md#windows-usb-shell) requires physical access and no password. Try `help`, `ls -lah`, `wifi scan` or `bluetooth status`. Tab completes names and paths. See [radio controls](docs/filesystem.md#wi-fi-and-bluetooth-le). Enter `reboot bootloader` and release the port with Ctrl+] before flashing. See [app-only updates and stock recovery](docs/hardware.md#updating-mintley-or-restoring-stock).
 
 Build the standalone target with `bash firmware/build.sh --board`. Read the [hardware and recovery checklist](docs/hardware.md) first. This command only creates local artifacts.
 

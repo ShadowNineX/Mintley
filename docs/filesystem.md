@@ -33,6 +33,23 @@ Use `ls -lah` for a long listing with dot files and human-readable sizes. `-A` o
 
 Use `reboot` to restart Mintley. On an X, `reboot bootloader` enters [USB flash mode](hardware.md#updating-mintley-or-restoring-stock) without writing firmware. Finish uploads first. The OS waits for the shell to close before restarting. Release the USB client with Ctrl+] before connecting a flasher. The emulator rejects USB bootloader mode.
 
+Press **Tab** at the end of the line to complete a command, installed app, subcommand or path. Tab extends a shared prefix. Press it again to list up to 64 candidates. For example, type `wi`, Tab, `sta`, Tab and Enter to check Wi-Fi status. Tab never submits the command.
+
+### Wi-Fi and Bluetooth LE
+
+The console and Settings share radio power switches, scan results and connection state. Use `wifi` or `bluetooth` alone to see status. Both accept `on`, `off`, `status`, `scan`, `list`, `connect` and `disconnect`. Scans can take several seconds. `list` shows the latest results without starting another scan.
+
+| Action | Wi-Fi | Bluetooth LE |
+| --- | --- | --- |
+| Enable on demand | `wifi on` | `bluetooth on` |
+| Discover nearby devices | `wifi scan` | `bluetooth scan` |
+| Choose result 1 | `wifi connect 1` | `bluetooth connect 1` |
+| Check the result | `wifi status` | `bluetooth status` |
+| Leave a connection | `wifi disconnect` | `bluetooth disconnect` |
+| Disable across restarts | `wifi off` | `bluetooth off` |
+
+Use the USB terminal to change the Wi-Fi link. You can also use `wifi connect "My Network"`. Wait for the hidden prompt before entering a passphrase. Never put it on the command line. Enter a blank line for an open network, or press Ctrl+C to cancel. A known open network connects directly. A connection can finish asynchronously, so check status after a few seconds. To protect an SSH session, Mintley refuses to switch, disconnect or disable Wi-Fi while its SSH server is running. Use `exit` and then `~ssh-stop` at the raw USB console, followed by `~shell`. Bluetooth commands control BLE, including connections to connectable peripherals.
+
 Upload a module with SFTP, then install it from the shell with `apps install notes /home/notes.wasm.gz`. Run `notes`, `/usr/bin/notes` or `apps run notes`. A shell invocation runs in the sandbox and reports its return value. Open the app from Apps to see its page. Remove it with `apps remove notes`. The uploaded file stays in `/home` until you remove it.
 
 The shell searches `/bin` before `/usr/bin`. Use the absolute launcher path for an app that shares a built-in name. Uploads and launcher text never execute directly. Mintley resolves the app ID and loads its validated Wasm package from private storage.

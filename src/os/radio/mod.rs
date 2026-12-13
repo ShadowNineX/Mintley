@@ -2,12 +2,13 @@ use std::fmt::Write as _;
 
 use crate::os::keyboard::State;
 
-use super::Phase;
+mod network;
+pub use network::{Network, Phase};
 
 pub use crate::os::wire::Radio;
 
 impl Radio {
-    pub(super) fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Wifi => "Wi-Fi",
             Self::Ble => "Bluetooth LE",
@@ -15,13 +16,13 @@ impl Radio {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Item {
-    pub(super) id: String,
-    pub(super) name: String,
-    pub(super) rssi: i8,
-    pub(super) connectable: bool,
-    pub(super) protected: bool,
+    pub id: String,
+    pub name: String,
+    pub rssi: i8,
+    pub connectable: bool,
+    pub protected: bool,
 }
 
 pub enum Report {

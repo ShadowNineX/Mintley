@@ -59,6 +59,7 @@ impl Board {
     fn reports(&mut self, elapsed: Duration) {
         for line in reports::drain() {
             if let Some(report) = settings::Report::from_line(&line) {
+                super::services::radio::console::observe(&report);
                 self.session.radio(report);
             } else if let Some(report) = apps::decode_report(&line) {
                 self.session.app(report);
@@ -184,6 +185,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     loop {
         let elapsed = start.elapsed();
         let ms = elapsed.as_millis() as u64;
+        board.radio.poll_console();
         if setup.poll(&mut board) || crate::drivers::usb::host_connected() {
             idle.activity(ms);
         }

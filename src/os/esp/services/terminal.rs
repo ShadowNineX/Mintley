@@ -5,6 +5,7 @@ use std::{
 };
 
 use super::{
+    radio::console::{self, Action, Password},
     reboot,
     shell::{CLEAR_SCREEN, Session},
 };
@@ -22,6 +23,9 @@ const PROMPT: &[u8] = b"mintley> ";
 
 pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
     let mut shell = Session::open().ok_or_else(|| io::Error::other("Could not start shell"))?;
+    shell.interactive = true;
+    let mut secret: Option<(Vec<u8>, Password)> = None;
+    let mut last_tab = false;
     let mut command = [0; COMMAND_LIMIT];
     let mut size = 0;
     let mut overflow = false;
@@ -46,6 +50,42 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 continue;
             }
             after_cr = byte == b'\r';
+            let repeated_tab = last_tab;
+            last_tab = byte == b'\t';
+            if let Some((_, password)) = secret.as_mut() {
+                match byte {
+                    b'\r' | b'\n' | 3 | 4 => {
+                        let (ssid, password) = secret.take().unwrap();
+                        channel.write_all(b"\r\n")?;
+                        if matches!(byte, 3 | 4) {
+                            channel.write_all(b"Cancelled\r\n")?;
+                        } else if password.0.is_empty() || (8..=63).contains(&password.0.len()) {
+                            console::submit(
+                                mintley::os::wire::Radio::Wifi,
+                                Action::Join(ssid, password),
+                                &mut TerminalWriter {
+                                    channel,
+                                    after_cr: false,
+                                },
+                            );
+                        } else {
+                            channel
+                                .write_all(b"Expected 8-63 bytes or blank for open Wi-Fi.\r\n")?;
+                        }
+                        channel.write_all(PROMPT)?;
+                    }
+                    8 | 127 => {
+                        while let Some(last) = password.0.pop() {
+                            if last & 0xc0 != 0x80 {
+                                break;
+                            }
+                        }
+                    }
+                    32..=255 if password.0.len() < 64 => password.0.push(byte),
+                    _ => {}
+                }
+                continue;
+            }
             if matches!(byte, b'\r' | b'\n' | 3) {
                 channel.reset_budget();
                 if byte == 3 {
@@ -78,11 +118,38 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 overflow = false;
                 escape = Escape::None;
                 channel.reset_budget();
-                channel.write_all(PROMPT)?;
+                if let Some(ssid) = shell.password_for.take() {
+                    secret = Some((ssid, Password(Vec::with_capacity(64))));
+                    channel.write_all(b"Wi-Fi password (hidden, blank for open): ")?;
+                } else {
+                    channel.write_all(PROMPT)?;
+                }
             } else if byte == 4 && size == 0 && !overflow {
                 return Ok(0);
             } else if !escape.consume(byte) && !overflow {
                 match byte {
+                    b'\t' => {
+                        let matches = shell.complete(&command[..size]);
+                        let suffix = matches.suffix.as_bytes();
+                        if !suffix.is_empty() && size + suffix.len() < COMMAND_LIMIT {
+                            command[size..size + suffix.len()].copy_from_slice(suffix);
+                            size += suffix.len();
+                            channel.write_all(suffix)?;
+                        } else if repeated_tab && matches.choices.len() > 1 {
+                            channel.reset_budget();
+                            channel.write_all(b"\r\n")?;
+                            for name in matches.choices {
+                                channel.write_all(name.as_bytes())?;
+                                channel.write_all(b"  ")?;
+                            }
+                            if matches.truncated {
+                                channel.write_all(b"...")?;
+                            }
+                            channel.write_all(b"\r\n")?;
+                            channel.write_all(PROMPT)?;
+                            channel.write_all(&command[..size])?;
+                        }
+                    }
                     12 => {
                         // Ctrl+L redraws the current line without submitting it.
                         channel.reset_budget();
@@ -92,10 +159,14 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                     }
                     8 | 127 if size > 0 => {
                         size -= 1;
+                        while size > 0 && command[size] & 0xc0 == 0x80 {
+                            size -= 1;
+                        }
                         channel.write_all(b"\x08 \x08")?;
                     }
-                    b' '..=b'~' if size + 1 == COMMAND_LIMIT => overflow = true,
-                    b' '..=b'~' => {
+                    127 => (),
+                    32..=255 if size + 1 == COMMAND_LIMIT => overflow = true,
+                    32..=255 => {
                         command[size] = byte;
                         size += 1;
                         channel.write_all(&[byte])?;

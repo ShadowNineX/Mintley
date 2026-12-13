@@ -25,6 +25,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     apps.report_status();
 
     loop {
+        radio.poll_console();
         if reboot::pending().is_some() && !ssh::active() {
             unsafe { esp_idf_sys::esp_restart() }
         }

@@ -18,6 +18,8 @@ pub(crate) struct Session {
     state: MaybeUninit<sys::sh_state>,
     initialized: bool,
     cwd: vfs::Path,
+    pub(super) interactive: bool,
+    pub(super) password_for: std::cell::RefCell<Option<Vec<u8>>>,
 }
 
 // BreezyBox has shared pipeline state and its port callbacks lack a context
@@ -72,6 +74,15 @@ impl Write for FileOutput {
 }
 
 impl Session {
+    pub(super) fn complete(&self, line: &[u8]) -> mintley::os::completion::Matches {
+        mintley::os::completion::complete(
+            std::path::Path::new(mintley::os::filesystem::ROOT),
+            self.cwd.name(),
+            line,
+            commands::names(),
+        )
+    }
+
     pub(crate) fn open() -> Option<Box<Self>> {
         let session = unsafe { alloc(Layout::new::<Self>()).cast::<Self>() };
         if session.is_null() {
@@ -84,6 +95,8 @@ impl Session {
                 state: MaybeUninit::zeroed(),
                 initialized: false,
                 cwd: vfs::Path::home(),
+                interactive: false,
+                password_for: std::cell::RefCell::new(None),
             });
             Some(Box::from_raw(session))
         }

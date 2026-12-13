@@ -33,7 +33,8 @@ macro_rules! commands {
 }
 
 commands!(
-    apps, cat, cd, clear, cp, echo, head, help, ls, mkdir, mv, printf, pwd, reboot, rm, tail, wc
+    apps, bluetooth, cat, cd, clear, cp, echo, head, help, ls, mkdir, mv, printf, pwd, reboot, rm,
+    tail, wc, wifi
 );
 
 pub(in crate::os) fn names() -> impl Iterator<Item = &'static str> {

@@ -12,7 +12,6 @@ pub mod modem;
 pub mod nvs;
 #[cfg(feature = "trmnl-x")]
 pub mod panel;
-#[cfg(feature = "trmnl-x")]
 pub mod reports;
 #[cfg(not(feature = "trmnl-x"))]
 pub mod touchbar;
@@ -31,7 +30,15 @@ pub use esp_idf_sys::EspError;
 #[cfg(not(feature = "trmnl-x"))]
 #[macro_export]
 macro_rules! report {
-    ($($arg:tt)*) => { ::std::println!($($arg)*) };
+    ($fmt:literal $(, $($arg:tt)*)?) => {{
+        if $fmt.starts_with("MINTLEY RADIO ") {
+            let line = ::std::format!($fmt $(, $($arg)*)?);
+            ::std::println!("{}", line);
+            $crate::drivers::reports::send(line);
+        } else {
+            ::std::println!($fmt $(, $($arg)*)?);
+        }
+    }};
 }
 
 #[cfg(feature = "trmnl-x")]

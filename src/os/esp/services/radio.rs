@@ -10,6 +10,7 @@ use esp_idf_sys::EspError;
 use mintley::os::keyboard::{self, Action as KeyboardAction, Keyboard};
 use mintley::os::wire::Radio as Kind;
 
+pub(in crate::os) mod console;
 mod power;
 use crate::drivers::{ble, wifi};
 use crate::os::storage::KeyboardSettings;
