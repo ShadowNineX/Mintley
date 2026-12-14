@@ -1,6 +1,6 @@
 use std::ffi::{CStr, CString};
 
-use crate::os::background::ServiceContext;
+use mintley_api::native::background::ServiceContext;
 
 /// Optional stock display-check-in headers. Missing readings are omitted.
 pub fn device_readings(state: ServiceContext) -> impl Iterator<Item = (&'static CStr, CString)> {

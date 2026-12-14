@@ -14,9 +14,15 @@ fn run(_: &Session, args: &[&CStr], out: &mut dyn Write) -> i32 {
                     return 1;
                 }
             }
-            i32::from(out.write_all(b"\n").is_err())
+            i32::from(out.write_all(b" passwd\n").is_err())
         }
         [name] => {
+            if name.to_bytes() == b"passwd" {
+                return i32::from(
+                    out.write_all(b"passwd (interactive terminal only)\n")
+                        .is_err(),
+                );
+            }
             if let Some(command) = COMMANDS
                 .iter()
                 .find(|c| c.name.as_bytes() == name.to_bytes())

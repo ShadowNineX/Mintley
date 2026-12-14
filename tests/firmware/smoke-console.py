@@ -49,6 +49,7 @@ async def test():
                     assert b"signal unavailable" in result
                     print("Emulated Wi-Fi has no measured signal.", flush=True)
                 assert b"ID=mintley" in result and b"scan  status" in result
+                assert b"interactive terminal only" in await ssh(["help passwd"])
                 print("Command, subcommand and path completion passed.", flush=True)
                 history = await ssh([], data=(
                     b"\x1b[A\necho first\necho second\n\x1b[A\x1b[A\n"
@@ -59,6 +60,18 @@ async def test():
                 assert history.splitlines().count(b"second") == 1
                 assert b"draft" in history.splitlines() and b"drafT" in history.splitlines()
                 print("Interactive history, editing and draft restore passed.", flush=True)
+                module = apps["module"](b"\x41\x2a")
+                start = f"apps begin consoleapp {len(module)}\n".encode()
+                chunks = b"".join(
+                    b"apps data " + module[i:i + 32].hex().encode() + b"\n"
+                    for i in range(0, len(module), 32)
+                )
+                await ssh([], data=start + chunks + b"exit\n")
+                result = await ssh([], data=b"apps commit\nexit\n")
+                assert b"App transfer incomplete" in result
+                result = await ssh([], data=start + chunks + b"apps commit\napps run consoleapp\nexit\n")
+                assert b"Installed consoleapp" in result and b"App returned 42" in result
+                print("Terminal upload, disconnect cleanup and installation passed.", flush=True)
                 assert b"Stop SSH" in await ssh(["wifi off"], code=1)
                 assert b"Stop SSH" in await ssh(["wifi disconnect"], code=1)
                 assert settings["SSID"] in await ssh(["wifi scan"])

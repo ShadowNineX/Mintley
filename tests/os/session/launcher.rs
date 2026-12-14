@@ -10,11 +10,11 @@ fn pages_through_a_catalog_and_keeps_the_selected_app_after_changes() {
         ));
     }
     launcher.update(Report::CatalogEnd);
-    assert_eq!(launcher.page(), (0, 3));
+    assert_eq!(launcher.page(), (0, 4));
     assert_eq!(launcher.app_entries().len(), 6);
     launcher.move_page(1);
     let selected = launcher.focused_app();
-    assert_eq!(launcher.page(), (1, 3));
+    assert_eq!(launcher.page(), (1, 4));
     launcher.update(Report::CatalogStart(2));
     launcher.update(Report::CatalogEntry(
         UserAppId::parse(selected.id()).unwrap(),
@@ -22,7 +22,7 @@ fn pages_through_a_catalog_and_keeps_the_selected_app_after_changes() {
     launcher.update(Report::CatalogEntry(
         UserAppId::parse("another-app").unwrap(),
     ));
-    assert_eq!(launcher.page(), (1, 3));
+    assert_eq!(launcher.page(), (1, 4));
     launcher.update(Report::CatalogEnd);
     assert_eq!(launcher.focused_app(), selected);
     assert_eq!(launcher.page(), (0, 1));

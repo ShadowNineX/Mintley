@@ -81,6 +81,92 @@ impl TimerStorage for FlashStorage {
 
 pub struct NavigationSettings;
 
+pub struct TimeFormatSettings;
+
+pub fn hostname() -> mintley::api::native::hostname::Hostname {
+    Preferences::open("mintley")
+        .and_then(|prefs| prefs.key("hostname").get())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            use mintley::api::native::hostname::Hostname;
+            if cfg!(feature = "trmnl-x") {
+                Hostname::for_device("TRMNL X")
+            } else {
+                Hostname::default()
+            }
+        })
+}
+
+pub fn save_hostname(name: mintley::api::native::hostname::Hostname) -> io::Result<()> {
+    Preferences::open("mintley")?
+        .key("hostname")
+        .set(name)
+        .map(drop)
+}
+
+impl TimeFormatSettings {
+    pub fn twelve_hour() -> bool {
+        Preferences::open("mintley")
+            .and_then(|prefs| prefs.key("clock_12h").get::<bool>())
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+    }
+
+    pub fn save(twelve_hour: bool) -> io::Result<()> {
+        Preferences::open("mintley")?
+            .key("clock_12h")
+            .set(twelve_hour)
+            .map(drop)
+    }
+}
+
+pub fn home_layout() -> mintley::os::home::Layout {
+    Preferences::open("mintley")
+        .and_then(|prefs| prefs.key("home_widgets").get())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub fn save_home(layout: mintley::os::home::Layout) -> io::Result<()> {
+    Preferences::open("mintley")?
+        .key("home_widgets")
+        .set(layout)
+        .map(drop)
+}
+
+pub fn clock_state() -> mintley::apps::clock::State {
+    Preferences::open("mintley")
+        .and_then(|prefs| prefs.key("clock_state").get())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub fn save_clock(state: mintley::apps::clock::State) -> io::Result<()> {
+    Preferences::open("mintley")?
+        .key("clock_state")
+        .set(state)
+        .map(drop)
+}
+
+pub fn startup() -> mintley::os::apps::Startup {
+    Preferences::open("mintley")
+        .and_then(|prefs| prefs.key("startup").get())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub fn save_startup(app: mintley::os::apps::Startup) -> io::Result<()> {
+    Preferences::open("mintley")?
+        .key("startup")
+        .set(app)
+        .map(drop)
+}
+
 impl NavigationSettings {
     const KEY: &str = "hide_nav";
 

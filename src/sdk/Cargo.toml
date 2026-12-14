@@ -4,6 +4,58 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+mintley-api = { path = "../api" }
+
+[[example]]
+name = "service"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "ongoing"
+crate-type = ["cdylib"]
+
 [[example]]
 name = "notes"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "events"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "async_app"
+crate-type = ["cdylib"]
+
+[[test]]
+name = "requests"
+path = "../../tests/sdk/requests.rs"
+
+[[example]]
+name = "notification"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sensor"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sensor_wrong_peer"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sensor_logger"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "permission_matrix"
+path = "../../tests/sdk/permission_matrix.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "internet_events"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "internet_async"
 crate-type = ["cdylib"]

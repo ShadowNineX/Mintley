@@ -30,16 +30,26 @@ L, C, and R stand for Left, Center, and Right. Fast swipes across boundaries ret
 | Settings menu | Move one row | Move one row | Move one row |
 | Wi-Fi or Bluetooth | Previous or next results page | Previous or next results page | Previous or next results page |
 | Password keyboard | Previous or next key row | Previous or next key row | Previous or next key row |
+| Alarms tab | Previous or next alarm | Previous or next alarm | Previous or next alarm |
+| Clock hours or minutes | Adjust by ten | Adjust by ten | Adjust by ten |
 | Focus Timer | Left pauses, right starts or resumes | Left pauses, right starts or resumes | Left pauses, right starts or resumes |
 
 ## Taps and holds
+
+Hold center to leave a Clock tool, then hold center on its tabs to return to the launcher. In 12-hour mode, advance past minutes with center, tap left for AM or right for PM, then center to save. Daily alarms flash every five seconds. Finished timers flash once. While the alert is visible, tap left to snooze for five minutes or right to dismiss. See [Clock](../README.md#clock) for presets and alarm controls.
 
 Tap and release. On Home, in Apps and in Settings, each side release moves one step immediately, including rapid repeats. The Wi-Fi keyboard ignores center taps and double taps. For actions that distinguish double taps, a second touch must begin in the same zone within 300 ms of the first release to make a double-tap. Every ordered pair across different zones (L → C, C → L, L → R, R → L, C → R, R → C) gives two separate taps. Tapping all three zones in any order gives three separate taps. Hold a stationary contact for at least 600 ms to register a hold.
 
 | Gesture | Left | Center | Right |
 | --- | --- | --- | --- |
 | Home tap | Previous card | Open selected card | Next card |
-| Home hold | Previous card | No action | Next card |
+| Home hold | Settings | Apps | Next card |
+| Clock tabs | Previous tab | Open tool | Next tab |
+| Alarms tab hold | Turn selected alarm on or off | Return to launcher | Next alarm |
+| Clock time editor | Decrease | Next field, then save or start | Increase |
+| Clock countdown | Reset | Pause or resume | Add a minute |
+| Clock stopwatch | Reset when paused | Start, pause or resume | Record lap when running |
+| Clock alert | Snooze five minutes | No action | Dismiss |
 | Apps tap | Previous card | Open selected card | Next card |
 | Apps hold | Previous card | Return to Home | Ask to remove the selected user app |
 | Removal prompt tap | Cancel | Confirm removal | No action |

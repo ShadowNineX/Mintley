@@ -1,5 +1,5 @@
 //! Keep one working network in private ESP NVS. Only the OS loop writes it.
-use super::{Kind, Radio, console, wifi, wifi_result};
+use super::{Kind, Radio, console, reports, wifi, wifi_result};
 use crate::os::Preferences;
 use mintley::os::radio::{Phase, Report, profile::Profile};
 
@@ -13,13 +13,13 @@ impl Radio {
     pub(super) fn restore_wifi(&mut self) {
         match store().and_then(|store| store.key(NETWORK).get::<Profile>()) {
             Ok(Some(profile)) => {
-                crate::report!("MINTLEY RADIO WIFI SAVED 1");
+                reports::radio(Report::WifiSaved(true));
                 if !self.wifi_off && self.start_wifi() {
                     let (ssid, password, c5) = profile.station();
                     wifi_result(wifi::connect(ssid, password, c5).map(|_| ()));
                 }
             }
-            Ok(None) => crate::report!("MINTLEY RADIO WIFI SAVED 0"),
+            Ok(None) => reports::radio(Report::WifiSaved(false)),
             Err(_) => self.report_power(Kind::Wifi, "Could not read the saved network."),
         }
     }
@@ -32,7 +32,7 @@ impl Radio {
                         .and_then(|store| store.key(NETWORK).set(profile))
                         .is_ok()
                     {
-                        crate::report!("MINTLEY RADIO WIFI SAVED 1");
+                        reports::radio(Report::WifiSaved(true));
                     } else {
                         self.report_power(Kind::Wifi, "Connected, but could not save Wi-Fi.");
                     }
@@ -53,7 +53,7 @@ impl Radio {
             return false;
         }
         self.pending_wifi = None;
-        crate::report!("MINTLEY RADIO WIFI SAVED 0");
+        reports::radio(Report::WifiSaved(false));
         true
     }
 }

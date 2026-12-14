@@ -15,6 +15,7 @@ const BACKUP_KEY: &str = "/data/ssh/authorized_keys.prev";
 const HOST_KEY: &str = "/data/ssh/host-p256.der";
 const PENDING_HOST_KEY: &str = "/data/ssh/host-p256.tmp";
 const PUBLIC_KEY: u8 = wolf::WOLFSSH_USERAUTH_PUBLICKEY as u8;
+const PASSWORD: u8 = wolf::WOLFSSH_USERAUTH_PASSWORD as u8;
 
 pub(super) struct AuthorizedKey {
     bytes: [u8; 164],
@@ -23,6 +24,17 @@ pub(super) struct AuthorizedKey {
 
 impl AuthorizedKey {
     pub(super) fn load() -> Result<Self, &'static str> {
+        match Self::read_authorized() {
+            Ok(key) => Ok(key),
+            Err(_) if super::password::configured() => Ok(Self {
+                bytes: [0; 164],
+                len: 0,
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn read_authorized() -> Result<Self, &'static str> {
         let mut line = [0; 1024];
         let len = match read_key(AUTHORIZED_KEY, &mut line) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -122,7 +134,11 @@ pub(super) fn provision(key_line: &str) -> io::Result<()> {
 }
 
 pub(super) unsafe extern "C" fn allowed_methods(_: *mut wolf::WOLFSSH, _: *mut c_void) -> c_int {
-    c_int::from(PUBLIC_KEY)
+    if super::password::configured() {
+        c_int::from(PUBLIC_KEY | PASSWORD)
+    } else {
+        c_int::from(PUBLIC_KEY)
+    }
 }
 
 pub(super) unsafe extern "C" fn authenticate(
@@ -131,7 +147,7 @@ pub(super) unsafe extern "C" fn authenticate(
     context: *mut c_void,
 ) -> c_int {
     let failure = wolf::WS_UserAuthResults_WOLFSSH_USERAUTH_FAILURE as c_int;
-    if method != PUBLIC_KEY {
+    if !matches!(method, PUBLIC_KEY | PASSWORD) {
         return failure;
     }
     // wolfSSH holds the packet buffers through this callback. The listener
@@ -141,8 +157,28 @@ pub(super) unsafe extern "C" fn authenticate(
     }) else {
         return failure;
     };
+    if !unsafe { field_is(data.username, data.usernameSz, b"mintley") } {
+        return failure;
+    }
+    if method == PASSWORD {
+        let offered = unsafe { &data.sf.password };
+        let len = offered.passwordSz as usize;
+        if offered.password.is_null()
+            || !(1..=mintley::os::password::MAX_PASSWORD).contains(&len)
+            || offered.hasNewPassword != 0
+        {
+            return failure;
+        }
+        // The wolfSSH packet remains valid only during this callback.
+        let input = unsafe { std::slice::from_raw_parts(offered.password, len) };
+        return if super::password::login(input) {
+            wolf::WS_UserAuthResults_WOLFSSH_USERAUTH_SUCCESS as c_int
+        } else {
+            failure
+        };
+    }
     let offered = unsafe { &data.sf.publicKey };
-    if unsafe { field_is(data.username, data.usernameSz, b"mintley") }
+    if key.len != 0
         && unsafe { supported_kind(offered.publicKeyType, offered.publicKeyTypeSz) }
         && unsafe {
             field_is(
@@ -170,6 +206,8 @@ unsafe fn supported_kind(data: *const u8, len: u32) -> bool {
 }
 
 pub(super) fn load_host_key(context: NonNull<wolf::WOLFSSH_CTX>) -> io::Result<()> {
+    // Password-only setup does not pass through public-key provisioning.
+    fs::create_dir_all(KEY_DIR)?;
     let mut key = HostKey([0; 512]);
     let (len, new) = match read_key(HOST_KEY, &mut key.0) {
         Ok(len) => (len, false),

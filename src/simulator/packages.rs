@@ -2,7 +2,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::os::network;
-use mintley::os::apps::{Failure, MAX_MODULE_BYTES};
+use mintley::os::apps::Failure;
+use mintley::os::package::MAX_PACKAGE_BYTES;
 
 const EMULATOR_HOST: &str = "10.0.2.1";
 static LOCAL_HTTP: AtomicBool = AtomicBool::new(false);
@@ -19,7 +20,7 @@ pub(super) fn download(url: &str) -> Result<Vec<u8>, Failure> {
     let allow_local = local.is_some();
     network::download(
         local.unwrap_or_else(|| url.into()),
-        MAX_MODULE_BYTES,
+        MAX_PACKAGE_BYTES,
         |url| allow_local && emulator_url(url),
     )
     .map_err(|_| Failure::Download)

@@ -1,4 +1,76 @@
-use super::{Idle, SleepPlan, WakeJob};
+use super::{Idle, ServicePower, ServiceWakes, SleepPlan, WakeJob};
+
+#[test]
+fn native_workers_share_sleep_and_reboot_barriers_with_the_guest_deadline() {
+    let mut wakes = ServiceWakes::default();
+    let local = wakes.register();
+    let remote = wakes.register();
+    let radio = WakeJob {
+        at_ms: 100,
+        network: true,
+    };
+    let offline = WakeJob {
+        network: false,
+        ..radio
+    };
+    let a = local.begin();
+    let b = remote.begin();
+    a.schedule(Some(offline));
+    b.schedule(Some(radio));
+    assert!(wakes.try_pause().is_none());
+    drop(a);
+    assert!(wakes.try_pause().is_none());
+    drop(b);
+    let guest = ServicePower {
+        next: Some(offline),
+        held: true,
+    };
+    assert_eq!(
+        wakes.try_pause().unwrap().plan(guest),
+        ServicePower {
+            next: Some(radio),
+            held: true
+        }
+    );
+    remote.invalidate();
+    assert_eq!(wakes.try_pause().unwrap().plan(guest), guest);
+    let earlier = ServicePower {
+        next: Some(WakeJob { at_ms: 90, ..radio }),
+        held: false,
+    };
+    assert_eq!(wakes.try_pause().unwrap().plan(earlier), earlier);
+}
+
+#[test]
+fn revoking_a_native_permission_during_io_prevents_a_stale_radio_wake() {
+    let mut wakes = ServiceWakes::default();
+    let worker = wakes.register();
+    let radio = WakeJob {
+        at_ms: 100,
+        network: true,
+    };
+    let turn = worker.begin();
+    worker.invalidate();
+    turn.schedule(Some(radio));
+    drop(turn);
+    assert_eq!(
+        wakes
+            .try_pause()
+            .unwrap()
+            .plan(ServicePower::default())
+            .next,
+        None
+    );
+    worker.begin().schedule(Some(radio));
+    assert_eq!(
+        wakes
+            .try_pause()
+            .unwrap()
+            .plan(ServicePower::default())
+            .next,
+        Some(radio)
+    );
+}
 
 fn delay(idle: &Idle, ms: u64, now: u64, timer: Option<u64>, explicit: bool) -> Option<u64> {
     idle.plan(ms, now, timer, explicit, true, None)
@@ -83,4 +155,39 @@ fn offline_jobs_and_hidden_clocks_never_request_the_radio() {
     idle.defer(1_000);
     assert!(idle.plan(1_999, 0, None, false, true, None).is_none());
     assert!(idle.plan(2_000, 0, None, false, true, None).is_some());
+}
+
+#[test]
+fn holds_defer_automatic_sleep_but_not_explicit_sleep() {
+    let idle = Idle::default();
+    assert_eq!(
+        idle.plan_with_holds(
+            0,
+            0,
+            None,
+            false,
+            false,
+            ServicePower {
+                next: None,
+                held: true
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        idle.plan_with_holds(
+            0,
+            0,
+            None,
+            true,
+            false,
+            ServicePower {
+                next: None,
+                held: true
+            }
+        )
+        .unwrap()
+        .delay_ms,
+        3_600_000
+    );
 }

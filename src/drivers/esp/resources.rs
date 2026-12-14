@@ -21,6 +21,17 @@ pub fn psram() -> Capacity {
     heap(sys::MALLOC_CAP_SPIRAM)
 }
 
+/// Low-water marks since boot, sampled only on a trusted emulator request.
+#[cfg(not(feature = "trmnl-x"))]
+pub fn minimum_free() -> (usize, usize) {
+    let minimum =
+        |kind| unsafe { sys::heap_caps_get_minimum_free_size(kind | sys::MALLOC_CAP_8BIT) };
+    (
+        minimum(sys::MALLOC_CAP_INTERNAL),
+        minimum(sys::MALLOC_CAP_SPIRAM),
+    )
+}
+
 pub fn storage(mount: &CStr) -> Capacity {
     let mut capacity = Capacity::default();
     let result =

@@ -1,5 +1,8 @@
 //! Light-sleep scheduling for a retained, minute-resolution display.
 
+mod services;
+pub use services::{ServiceWakes, WakeSource};
+
 const IDLE_MS: u64 = 30_000;
 const MIN_SLEEP_MS: u64 = 500;
 const MINUTE: u64 = 60_000;
@@ -9,6 +12,12 @@ const MINUTE: u64 = 60_000;
 pub struct WakeJob {
     pub at_ms: u64,
     pub network: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServicePower {
+    pub next: Option<WakeJob>,
+    pub held: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +52,30 @@ impl Idle {
         clock_visible: bool,
         job: Option<WakeJob>,
     ) -> Option<SleepPlan> {
-        if !explicit && monotonic_ms < self.awake_until {
+        self.plan_with_holds(
+            monotonic_ms,
+            now,
+            next_timer,
+            explicit,
+            clock_visible,
+            ServicePower {
+                next: job,
+                held: false,
+            },
+        )
+    }
+
+    /// Automatic standby waits for service holds; explicit sleep overrides them.
+    pub fn plan_with_holds(
+        &self,
+        monotonic_ms: u64,
+        now: u64,
+        next_timer: Option<u64>,
+        explicit: bool,
+        clock_visible: bool,
+        services: ServicePower,
+    ) -> Option<SleepPlan> {
+        if !explicit && (services.held || monotonic_ms < self.awake_until) {
             return None;
         }
         // No minute wake for an invisible or unset clock. Recheck at least
@@ -57,7 +89,7 @@ impl Idle {
             wait = wait.min(timer.saturating_sub(now));
         }
         let mut resume_wifi = false;
-        if let Some(job) = job
+        if let Some(job) = services.next
             && job.at_ms.saturating_sub(now) <= wait
         {
             wait = job.at_ms.saturating_sub(now);

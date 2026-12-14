@@ -10,6 +10,9 @@ use super::{
     reboot,
     shell::{CLEAR_SCREEN, Session},
 };
+#[path = "terminal/password.rs"]
+mod password;
+pub(super) use password::run_setup;
 
 pub(super) const COMMAND_LIMIT: usize = 256;
 pub(super) const OUTPUT_LIMIT: usize = 16 * 1024;
@@ -22,10 +25,20 @@ pub(super) trait Transport: Read + Write {
 
 const PROMPT: &[u8] = b"mintley> ";
 
+fn password_command(line: &[u8]) -> bool {
+    let start = line
+        .iter()
+        .position(|byte| *byte != b' ')
+        .unwrap_or(line.len());
+    &line[start..] == b"passwd"
+}
+
 pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
     let mut shell = Session::open().ok_or_else(|| io::Error::other("Could not start shell"))?;
     shell.interactive = true;
     let mut secret: Option<(Vec<u8>, Password)> = None;
+    let mut password_change: Option<password::Change> = None;
+    let mut passwd_extra = false;
     let mut last_tab = false;
     let mut command = [0; COMMAND_LIMIT];
     let mut size = 0;
@@ -36,22 +49,45 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
     let mut deadline = Instant::now() + IDLE_TIMEOUT;
     channel.write_all(PROMPT)?;
 
-    let mut input = [0; 128];
+    let mut input = password::Wipe::<128>::new();
     while !channel.stopping() && reboot::pending().is_none() && Instant::now() < deadline {
         channel.flush()?;
-        let count = match channel.read(&mut input) {
+        input.clear();
+        let count = match channel.read(&mut input.0) {
             Ok(0) => break,
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+            Err(error)
+                if error.kind() == io::ErrorKind::Interrupted && password_change.is_some() =>
+            {
+                break;
+            }
             Err(error) => return Err(error),
         };
         deadline = Instant::now() + IDLE_TIMEOUT;
-        for &byte in &input[..count] {
+        for &byte in &input.0[..count] {
             if byte == b'\n' && after_cr {
                 after_cr = false;
                 continue;
             }
             after_cr = byte == b'\r';
+            if let Some(change) = password_change.as_mut() {
+                match change.feed(byte, channel)? {
+                    password::ResultState::Waiting => (),
+                    password::ResultState::Changed | password::ResultState::Cancelled => {
+                        password_change = None;
+                        channel.reset_budget();
+                        channel.write_all(PROMPT)?;
+                        // Do not interpret trailing bytes from a hidden-input
+                        // packet as commands after the password flow ends.
+                        break;
+                    }
+                }
+                continue;
+            }
+            if passwd_extra && !matches!(byte, b'\r' | b'\n' | 3) {
+                continue;
+            }
             let repeated_tab = last_tab;
             last_tab = byte == b'\t';
             let key = escape.feed(byte);
@@ -121,6 +157,8 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                     channel.write_all(b"\r\n")?;
                     if overflow {
                         channel.write_all(b"Command too long\r\n")?;
+                    } else if passwd_extra {
+                        channel.write_all(b"Usage: passwd\r\n")?;
                     } else if size > 0 {
                         command[size] = 0;
                         let line = CStr::from_bytes_with_nul(&command[..=size])
@@ -128,14 +166,18 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                         if line == c"exit" {
                             return Ok(0);
                         }
-                        history.remember(line.to_bytes());
-                        shell.run(
-                            line,
-                            &mut TerminalWriter {
-                                channel,
-                                after_cr: false,
-                            },
-                        );
+                        if password_command(line.to_bytes()) {
+                            password_change = Some(password::Change::begin(channel, false)?);
+                        } else {
+                            history.remember(line.to_bytes());
+                            shell.run(
+                                line,
+                                &mut TerminalWriter {
+                                    channel,
+                                    after_cr: false,
+                                },
+                            );
+                        }
                         if reboot::pending().is_some() {
                             channel.flush()?;
                             return Ok(0);
@@ -144,9 +186,12 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 }
                 size = 0;
                 overflow = false;
+                passwd_extra = false;
                 history.reset();
                 channel.reset_budget();
-                if let Some(ssid) = shell.password_for.take() {
+                if password_change.is_some() {
+                    // The hidden prompt has already been written.
+                } else if let Some(ssid) = shell.password_for.take() {
                     secret = Some((ssid, Password(Vec::with_capacity(64))));
                     channel.write_all(b"Wi-Fi password (hidden, blank for open): ")?;
                 } else {
@@ -156,6 +201,7 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                 return Ok(0);
             } else if !overflow {
                 match byte {
+                    b'\t' if password_command(&command[..size]) => passwd_extra = true,
                     b'\t' => {
                         let matches = shell.complete(&command[..size]);
                         let suffix = matches.suffix.as_bytes();
@@ -193,6 +239,7 @@ pub(super) fn run(channel: &mut impl Transport) -> io::Result<i32> {
                         channel.write_all(b"\x08 \x08")?;
                     }
                     127 => (),
+                    b' ' if password_command(&command[..size]) => passwd_extra = true,
                     32..=255 if size + 1 == COMMAND_LIMIT => overflow = true,
                     32..=255 => {
                         command[size] = byte;

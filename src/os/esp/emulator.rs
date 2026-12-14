@@ -1,9 +1,10 @@
-use super::{BundledApp, app_runtime, input, services, storage};
+use super::{app_runtime, input, services, storage};
 use std::{error::Error, io};
 
 use crate::drivers::{battery, clock, uart, wifi};
-use crate::trmnl;
+use crate::{reports, trmnl};
 use mintley::os::{
+    apps::GUEST_LAUNCH_V1,
     background::ServiceMonitor,
     runtime::{Device, Event},
     touch::Gesture,
@@ -11,30 +12,54 @@ use mintley::os::{
 };
 use services::{radio, reboot, shell, ssh};
 
-pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
+pub fn run() -> Result<(), Box<dyn Error>> {
     let console = uart::Console::open()?;
     let clock = clock::Clock::start(&console)?;
     services::time::set_offset(clock.offset_minutes);
     let mut device = Device::boot(storage::FlashStorage::open()?)?;
-    let mut apps = app_runtime::AppHost::open(bundled_apps);
+    let mut apps = app_runtime::AppHost::open();
     let mut radio = radio::Radio::open();
-    let mut trmnl = trmnl::App::start();
+    let mut wakes = mintley::os::power::ServiceWakes::default();
+    let mut trmnl = trmnl::App::start(wakes.register());
     let mut input = input::Input::new();
     let mut monitor = ServiceMonitor::default();
-    let mut display_status = None;
+    let mut display_status: Option<mintley::os::status::DeviceStatus> = None;
+    println!("{GUEST_LAUNCH_V1}");
     println!("{}", wire::READY);
     println!(
         "{}",
         Report::NavigationHidden(storage::NavigationSettings::hidden())
     );
+    println!("MINTLEY HOME {}", storage::home_layout().encode_text());
+    println!("MINTLEY HOSTNAME {}", storage::hostname().display());
+    println!(
+        "MINTLEY TIME_FORMAT {}",
+        if storage::TimeFormatSettings::twelve_hour() {
+            12
+        } else {
+            24
+        }
+    );
+    println!("MINTLEY ALARMS {}", storage::clock_state().encode_text());
+    reports::publish(reports::Event::SshState(ssh::state()));
+    println!("MINTLEY STARTUP {}", storage::startup().token());
     apps.report_status();
 
     loop {
         radio.poll_console();
-        if reboot::pending().is_some() && !ssh::active() {
+        ssh::password::poll_setup();
+        if device.is_asleep() {
+            ssh::cancel_setup();
+        }
+        if reboot::pending().is_some()
+            && !ssh::active()
+            && apps.io_idle()
+            && let Some(_pause) = wakes.try_pause()
+        {
             reboot::restart()
         }
         if shell::take_apps_changed() {
+            apps.packages_changed();
             apps.report_status();
         }
         let byte = console.poll()?;
@@ -57,16 +82,28 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
             wifi::rssi,
         );
         radio::console::signal(system.wifi_rssi);
+        let mut status = clock
+            .status(now_ms, system.battery.percent, system.wifi_online)
+            .with_wifi_rssi(system.wifi_rssi);
+        if !system.awake
+            && let Some(previous) = display_status
+        {
+            status.wifi_bars = previous.wifi_bars;
+        }
+        if display_status != Some(status) {
+            display_status = Some(status);
+            println!("{}", Report::Status(status));
+        }
         if system.awake {
-            let status = clock
-                .status(now_ms, system.battery.percent, system.wifi_online)
-                .with_wifi_rssi(system.wifi_rssi);
-            if display_status != Some(status) {
-                display_status = Some(status);
-                println!("{}", Report::Status(status));
-            }
             if let Some(minute) = status.minute {
                 apps.tick(minute);
+            }
+        }
+        apps.poll(device.is_asleep(), true, &mut radio);
+        if device.is_asleep() && apps.io_idle() {
+            // Exercise the same live-link release as board standby.
+            if let Err(error) = radio.park_ble() {
+                eprintln!("Bluetooth suspend deferred ({error})");
             }
         }
         trmnl.set_system(system);

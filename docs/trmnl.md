@@ -14,21 +14,39 @@ For a 1872 × 1404 slide, the visible bars determine the image size.
 
 | Display mode | Centered slide | Visible bars |
 | --- | --- | --- |
-| Default | 1627 × 1220 | Status and navigation |
+| Default | 1653 × 1240 | Status and navigation |
 | **Settings → Hide navigation bar** | 1781 × 1336 | Status only |
 | **TRMNL → Fullscreen** | 1872 × 1404 | None |
 
-The navigation setting applies across Mintley. The black touchbar still works. A clock or signal update only redraws the status strip over the retained slide.
+The 96-pixel navigation bar includes its divider. Each label is centered in its third of the screen. The navigation setting applies across Mintley. The black touchbar still works. A clock or signal update only redraws the status strip over the retained slide.
 
 When Cloud or a custom server needs Wi-Fi, the center control becomes **Connect to Wi-Fi**. The current image stays visible if available. The status bar and controls appear temporarily, including in fullscreen. Join a network, then hold center on the Wi-Fi page or choose **Back to app**. The player resumes its schedule and restores your fullscreen preference. Pairing and Cloud settings can open the same Wi-Fi page. For first-time setup, select **Pair with website** yourself after returning.
 
 The [settings service](services.md) saves the source, local interval, background refresh, fullscreen, rotation and custom server URL. A successful website pairing saves the device key and Friendly ID together. Custom servers use their own URL and receive no Cloud credentials. Optional account API credentials last only for the session.
 
+Cloud pairing, account settings and check-ins need Internet access. Custom servers at private IPv4 addresses need Local network access; public IPv4 servers need Internet access and HTTPS. Custom server and custom image URLs must use canonical dotted-decimal IPv4 addresses because the current transport cannot pin a checked DNS result. Redirect destinations are checked before each image download. The local playlist works without either network permission.
+
+Background refresh is off by default. Enabling it requires an **Always allow** background permission; online refresh also needs an **Always allow** grant for its network destination. When a grant is missing during background work, Mintley defers the work without showing a prompt over another app. Manage decisions in app permissions.
+
+Cloud image hostnames supplied by the authenticated TRMNL API are trusted as part of the Cloud protocol, and TLS certificates are verified. Literal private redirect targets require Local network access; loopback, link-local and other special-use literal targets are rejected. The existing transport resolves Cloud image hostnames internally, so it cannot detect a hostname that resolves or rebinds to a local address. Full destination isolation for Cloud CDNs requires a transport that pins a checked address while retaining the TLS hostname.
+
+## Device information
+
+Mintley asks separately before sharing the X’s station MAC address, battery level, voltage and Wi-Fi signal with TRMNL Cloud. Pairing requires the address. An existing playlist can use its saved key with these optional details withheld. Selecting **While open** omits them from background check-ins. A custom server never gets these headers.
+
+To change this later, open **Settings → Apps → Permissions → TRMNL → Device information**. Choose **Ask** to reset the decision. To grant access in advance, select **Choose reading → Cloud pairing and check-ins**, then choose the access level.
+
+Open **Settings → TRMNL → Device information** for the system version, display size, battery and Wi-Fi IPv4 address. The shell supplies these readings locally, including offline status when disconnected. The player adds its source and pairing state. Website pairing enables the playlist. The optional [account sync](#optional-sync) can add a device name, model, reported firmware, Wi-Fi band and last check-in. Opening this page with Cloud selected and Wi-Fi online requests a fresh account reading. Local details stay visible if that request is unavailable or denied.
+
 ## Refresh a changed Cloud playlist
 
-Tap **Next** in the center of the black touchbar to check now. If the player is closed, launch **TRMNL** from Home or Apps. Mintley can show the saved slide while it fetches the next one. A [Cloud display request](https://docs.trmnl.com/go/private-api/screens) advances the queue. Returning from Settings or reopening within 30 seconds of a check avoids an extra advance. The scheduled deadline still applies, and **Next** works immediately.
+Open **TRMNL** from Home or Apps to fetch the current Cloud slide. Returning from TRMNL Settings also checks the current slide when at least 30 seconds have passed since the previous check. Mintley can show the saved slide while it fetches the Cloud copy. When the slide matches and the rotation deadline is still ahead, Mintley keeps that deadline. A newly paired device with no current slide requests its first one. [TRMNL Display API](https://docs.trmnl.com/go/private-api/screens#current-screen)
 
-While the app stays open, website edits arrive at the next check-in. Mintley downloads the image even if the server reuses the filename and URL. It compares the bytes before redrawing. A schedule-only reply keeps the picture. Cloud slides up to 400 KiB are saved with their next check-in time. A larger slide stays in RAM and clears the old disk copy.
+Tap **Next** in the center of the black touchbar to advance immediately. Scheduled check-ins also advance and pick up playlist edits. After a failed Cloud request or image download, Mintley retries the current slide before advancing again. It downloads the image even when the server reuses the URL and compares the bytes before redrawing. A schedule-only reply keeps the picture.
+
+The Cloud cache has an 8 KiB budget per slide including its nine-byte header. Small slides save their next check-in time. Larger slides stay in RAM through standby and app changes. After a full restart, they need Wi-Fi to reload. Mintley ignores oversized caches from older builds and discards an outdated cache when the next large slide arrives. Local playlist files are unaffected.
+
+On the X, saving a 305 KiB slide to the wear-levelled FAT volume triggered repeated watchdog warnings during startup. The small cache writes at most 16 logical sectors of slide data and header, with a pause between sectors. FAT metadata and wear levelling can still add physical writes.
 
 For diagnostics, type `^status` on the raw USB console after `exit` from the shell. For example, `MINTLEY TRMNL STATUS cloud current updated 900` shows the source, player state, last check result and seconds until the next deadline. A result of `pending` means no check has completed since startup or a source change. The other results are `updated`, `unchanged`, `held` and `failed`. This command does not request another slide.
 
@@ -39,7 +57,7 @@ After building the ESP32-S3 image, run `cargo run --locked -- --esp --trmnl-demo
 ## Pair a physical TRMNL X
 
 Connect Wi-Fi, then open **Settings → TRMNL → Source → TRMNL Cloud**.
-Choose **Pair with TRMNL → Pair with website**. Mintley sends the X's factory
+Choose **Pair with TRMNL → Pair with website** and allow Internet and Device information. Mintley sends the X's factory
 station MAC to the setup endpoint and shows the Friendly ID returned by TRMNL.
 An X already registered to your account keeps its existing identity. There is
 no need to create a BYOD device or delete the original device.
@@ -77,7 +95,7 @@ If TRMNL replies with `"action":"identify"`, the player shows the identification
 
 1. Claim a BYOD device on TRMNL. Use the Friendly ID supplied by the claim in the website's **Add new device** dialog. Stock firmware calls `GET /api/setup` with its MAC to retrieve the Friendly ID and device API key after TRMNL knows the device. [Claim a device](https://trmnl.com/claim-a-device) · [TRMNL BYOD setup](https://docs.trmnl.com/go/diy/byod)
 2. Launch the normal simulator with `cargo run --locked -- --esp --wifi`. Select **Settings → TRMNL → Source → TRMNL Cloud**, then open **Pair with TRMNL** from the TRMNL settings menu.
-3. On the website, open the new BYOD device's **Developer Perks** and enter the simulator's **Device MAC address** in the BYOD MAC field. Return to Mintley and select **Pair with website**. Mintley calls the official setup endpoint and shows the returned Friendly ID after saving the key.
+3. If the address says **Not shared**, allow [Device information](#device-information) and reopen the pairing page. On the website, open the new BYOD device's **Developer Perks** and enter the simulator's **Device MAC address** in the BYOD MAC field. Return to Mintley and select **Pair with website**. Mintley calls the official setup endpoint and shows the returned Friendly ID after saving the key.
 4. Open **TRMNL** on Mintley Home. Close the emulator normally to save virtual flash. Keep the same `MINTLEY_ESP_STATE` path or the default `.mintley/esp32s3.nvs.bin` between launches. The stored MAC, Friendly ID, and device key are reused.
 
 The virtual flash contains the device key. Keep it private. The simulator demo uses different, temporary flash.
@@ -96,7 +114,7 @@ As an alternative to pairing, Mintley can load a device key from its launch envi
 
 The Cloud player uses the stock `/api/display` endpoint. A check-in advances the server playlist. Use a single active player when using the same device key. TRMNL renders presentation and resolves schedules before sending each image. Mintley reports its own version via `FW-Version`. The website owns how it displays that value under **Current firmware**. Image downloads carry no device or account key. [Display API](https://docs.trmnl.com/go/private-api/screens) · [Firmware reporting](https://help.trmnl.com/en/articles/17434706-firmware-updates)
 
-Cloud check-ins include `Battery-Voltage`, `Percent-Charged`, and `RSSI` when readings are available. On a BYOD test device, set `MINTLEY_SIM_BATTERY_MV=3900` and optionally `MINTLEY_SIM_BATTERY=74` in the simulator's launch environment to send those test readings. Setting the percentage alone only changes the simulator's status bar. Local playlists and custom servers receive no Cloud check-in telemetry. [TRMNL firmware measurement headers](https://github.com/usetrmnl/trmnl-firmware/blob/v1.8.18/lib/trmnl/src/api-client/request_headers.cpp)
+Cloud check-ins include `Battery-Voltage`, `Percent-Charged`, and `RSSI` when readings are available and the Device information grant is active. On a BYOD test device, set `MINTLEY_SIM_BATTERY_MV=3900` and optionally `MINTLEY_SIM_BATTERY=74` in the simulator's launch environment to send those test readings. Setting the percentage alone only changes the simulator's status bar. Local playlists and custom servers receive no Cloud check-in telemetry. [TRMNL firmware measurement headers](https://github.com/usetrmnl/trmnl-firmware/blob/v1.8.18/lib/trmnl/src/api-client/request_headers.cpp)
 
 **Background refresh** is off by default. Turn it on in **Settings → TRMNL** to let the player check in while Home or another app is open. The service uses the server's next interval and pauses during Mintley sleep. The cached image appears when TRMNL is reopened. The app uses the Wi-Fi connection supplied by the OS.
 

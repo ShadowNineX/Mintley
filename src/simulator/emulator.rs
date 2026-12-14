@@ -8,23 +8,48 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mintley::apps::settings as connectivity;
+use mintley::apps::{settings as connectivity, trmnl};
 use mintley::os::session::Session;
 use mintley::os::{
     app_ui::{self, Page, Toast},
-    apps::{self, LOAD_CHUNK_BYTES, UserAppId},
+    apps::{self, GUEST_LAUNCH_V1, GuestLaunch, GuestReport, LOAD_CHUNK_BYTES, UserAppId},
+    permissions::{Prompt, Summary},
     runtime::Event,
     wire::{self, Report},
 };
 
 enum Message {
     Ready,
+    GuestLaunchV1,
     Report(Report),
     Radio(connectivity::Report),
     App(apps::Report),
-    Trmnl(mintley::apps::trmnl::wire::Report),
-    Page(Box<Page>),
+    Permission(Prompt),
+    DismissPermission(u64),
+    Access(Summary),
+    Startup(apps::Startup),
+    Home(mintley::os::home::Layout),
+    TimeFormat(bool),
+    Hostname(mintley::api::native::hostname::Hostname),
+    HostnameSaveFailed,
+    Clock(mintley::apps::clock::State),
+    ClockSaveFailed,
+    Ssh(mintley::os::ssh::State),
+    EnrollmentDone,
+    Trmnl(trmnl::PlayerUpdate),
+    GuestPage(GuestLaunch, Box<Page>),
+    GuestReport(GuestLaunch, GuestReport),
+    LegacyPage(Box<Page>),
     Toast(Box<Toast>),
+}
+
+fn decode_guest_message(line: &str) -> Option<Message> {
+    let (launch, payload) = apps::decode_guest_record(line)?;
+    if let Some(page) = app_ui::decode_page(payload) {
+        return Some(Message::GuestPage(launch, Box::new(page)));
+    }
+    let report = GuestReport::from_report(apps::decode_report(payload)?)?;
+    Some(Message::GuestReport(launch, report))
 }
 
 struct Install {
@@ -39,6 +64,12 @@ pub struct Emulator {
     input: ChildStdin,
     messages: Receiver<Message>,
     ready: bool,
+    guest_launch_v1: bool,
+    boot: bool,
+    clock_loaded: bool,
+    player_visible: bool,
+    guest_visible: Option<UserAppId>,
+    setup_started: Option<Instant>,
     trmnl_boot: Vec<String>,
     installs: VecDeque<Install>,
 }
@@ -59,17 +90,50 @@ impl Emulator {
         let output = child.stdout.take().expect("emulator stdout is piped");
         let (sender, messages) = mpsc::channel();
         thread::spawn(move || {
+            let mut player = trmnl::wire::Reader::default();
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 let message = if line.trim() == wire::READY {
                     Some(Message::Ready)
+                } else if line.trim() == GUEST_LAUNCH_V1 {
+                    Some(Message::GuestLaunchV1)
+                } else if let Some(message) = decode_guest_message(&line) {
+                    Some(message)
                 } else if let Some(report) = connectivity::Report::from_line(&line) {
                     Some(Message::Radio(report))
                 } else if let Some(report) = apps::decode_report(&line) {
                     Some(Message::App(report))
-                } else if let Some(report) = mintley::apps::trmnl::wire::Report::decode(&line) {
-                    Some(Message::Trmnl(report))
+                } else if let Some(prompt) = Prompt::decode(&line) {
+                    Some(Message::Permission(prompt))
+                } else if let Some(token) = Prompt::dismissed(&line) {
+                    Some(Message::DismissPermission(token))
+                } else if let Some(access) = Summary::decode(&line) {
+                    Some(Message::Access(access))
+                } else if let Some(app) = line.trim().strip_prefix("MINTLEY STARTUP ") {
+                    apps::Startup::parse(app).map(Message::Startup)
+                } else if let Some(layout) = line.trim().strip_prefix("MINTLEY HOME ") {
+                    mintley::os::home::Layout::parse(layout).map(Message::Home)
+                } else if let Some(name) = line.trim().strip_prefix("MINTLEY HOSTNAME ") {
+                    mintley::api::native::hostname::Hostname::parse(name).map(Message::Hostname)
+                } else if line.trim() == "MINTLEY HOSTNAME_ERROR" {
+                    Some(Message::HostnameSaveFailed)
+                } else if let Some(format) = line.trim().strip_prefix("MINTLEY TIME_FORMAT ") {
+                    match format {
+                        "12" => Some(Message::TimeFormat(true)),
+                        "24" => Some(Message::TimeFormat(false)),
+                        _ => None,
+                    }
+                } else if let Some(state) = line.trim().strip_prefix("MINTLEY ALARMS ") {
+                    mintley::apps::clock::State::parse(state).map(Message::Clock)
+                } else if line.trim() == "MINTLEY ALARMS_ERROR" {
+                    Some(Message::ClockSaveFailed)
+                } else if let Some(state) = mintley::os::ssh::State::decode(&line) {
+                    Some(Message::Ssh(state))
+                } else if line.trim() == "MINTLEY SSH_SETUP_DONE" {
+                    Some(Message::EnrollmentDone)
+                } else if let Some(update) = player.feed(&line) {
+                    Some(Message::Trmnl(update))
                 } else if let Some(page) = app_ui::decode_page(&line) {
-                    Some(Message::Page(Box::new(page)))
+                    Some(Message::LegacyPage(Box::new(page)))
                 } else if let Some(toast) = app_ui::decode_toast(&line) {
                     Some(Message::Toast(Box::new(toast)))
                 } else {
@@ -79,7 +143,11 @@ impl Emulator {
                     if sender.send(message).is_err() {
                         break;
                     }
-                } else if line.trim() != wire::EXIT && !line.starts_with("MINTLEY TRMNL DATA ") {
+                } else if line.trim() != wire::EXIT
+                    && !line.starts_with("MINTLEY GUEST ")
+                    && !line.starts_with("MINTLEY TRMNL DATA ")
+                    && !line.starts_with("MINTLEY TRMNL IMAGE ")
+                {
                     eprintln!("{line}");
                 }
             }
@@ -89,6 +157,12 @@ impl Emulator {
             input,
             messages,
             ready: false,
+            guest_launch_v1: false,
+            boot: false,
+            clock_loaded: false,
+            player_visible: false,
+            guest_visible: None,
+            setup_started: None,
             trmnl_boot,
             installs: installs
                 .into_iter()
@@ -106,6 +180,50 @@ impl Emulator {
         self.ready
     }
 
+    pub fn clock_ready(&self) -> bool {
+        self.ready && self.clock_loaded
+    }
+
+    pub fn foreground(&mut self, session: &Session) -> io::Result<()> {
+        let visible = session.trmnl_foreground();
+        let guest = session.guest_foreground();
+        if self.ready && self.guest_visible != guest {
+            self.send_app(&format!(
+                "~visible {}\n",
+                guest.as_ref().map_or("-", UserAppId::as_str)
+            ))?;
+            self.guest_visible = guest;
+        }
+        if self.ready && self.player_visible != visible {
+            self.send_app(if visible {
+                "^foreground 1\n"
+            } else {
+                "^foreground 0\n"
+            })?;
+            self.player_visible = visible;
+        }
+        Ok(())
+    }
+
+    pub fn take_boot(&mut self) -> bool {
+        std::mem::take(&mut self.boot)
+    }
+
+    pub fn setup_ssh(&mut self, session: &mut Session) -> io::Result<()> {
+        use mintley::os::password;
+        let code = password::code(crate::enrollment::random()?);
+        // Only a verifier crosses the emulator link. Never echo the display code.
+        let mut line = String::from("~ssh-setup ");
+        for byte in password::digest(code.as_bytes()) {
+            write!(&mut line, "{byte:02x}").unwrap();
+        }
+        line.push('\n');
+        self.send_app(&line)?;
+        self.setup_started = Some(Instant::now());
+        session.ssh_setup(code.to_string());
+        Ok(())
+    }
+
     pub fn send_app(&mut self, command: &str) -> io::Result<()> {
         if self.ready {
             self.input.write_all(command.as_bytes())?;
@@ -113,7 +231,36 @@ impl Emulator {
         Ok(())
     }
 
-    fn receive_app(&mut self, report: apps::Report) -> io::Result<()> {
+    pub fn run_guest(&mut self, launch: GuestLaunch) -> io::Result<()> {
+        let command = if self.guest_launch_v1 {
+            format!("~launch {launch}\n")
+        } else {
+            format!("~run {}\n", launch.id.as_str())
+        };
+        self.send_app(&command)
+    }
+
+    fn receive_app(&mut self, session: &mut Session, report: apps::Report) -> io::Result<()> {
+        // An untagged close is a command acknowledgment. It has no launch owner.
+        if report == apps::Report::Closed {
+            return Ok(());
+        }
+        if let Some(guest_report) = GuestReport::from_report(report) {
+            let launch = if self.guest_launch_v1 {
+                None
+            } else {
+                session.guest_launch()
+            };
+            // Legacy firmware sends launch and package rejections in the same form.
+            let global_rejection = matches!(report, apps::Report::Rejected(_))
+                && (launch.is_none() || !self.installs.is_empty());
+            if !global_rejection {
+                if let Some(launch) = launch {
+                    session.guest_report(launch, guest_report);
+                }
+                return Ok(());
+            }
+        }
         if let Some(install) = self.installs.front_mut() {
             match report {
                 apps::Report::Received(received) if received == install.sent => {
@@ -139,6 +286,10 @@ impl Emulator {
                 _ => (),
             }
         }
+        session.app(report);
+        if report == apps::Report::CatalogEnd && self.installs.is_empty() {
+            self.boot = true;
+        }
         Ok(())
     }
 
@@ -155,6 +306,7 @@ impl Emulator {
         // Preserve wire order. A guest page must be seen before its result.
         while let Ok(message) = self.messages.try_recv() {
             match message {
+                Message::GuestLaunchV1 => self.guest_launch_v1 |= !self.ready,
                 Message::Ready => {
                     self.ready = true;
                     session.set_asleep(false);
@@ -172,14 +324,53 @@ impl Emulator {
                     session.set_navigation_hidden(hidden)
                 }
                 Message::Radio(report) => session.radio(report),
-                Message::App(report) => {
-                    self.receive_app(report)?;
-                    session.app(report);
+                Message::App(report) => self.receive_app(session, report)?,
+                Message::Startup(app) => session.startup(app.0),
+                Message::Home(layout) => session.home_layout(layout),
+                Message::TimeFormat(enabled) => session.set_twelve_hour(enabled),
+                Message::Hostname(name) => session.hostname_saved(name),
+                Message::HostnameSaveFailed => session.hostname_save_failed(),
+                Message::Clock(state) => {
+                    session.restore_clock(state);
+                    self.clock_loaded = true;
+                }
+                Message::ClockSaveFailed => session.clock_save_failed(),
+                Message::Ssh(state) => session.ssh_status(state),
+                Message::EnrollmentDone => {
+                    self.setup_started = None;
+                    session.dismiss_ssh_setup();
+                }
+                Message::Access(summary) => {
+                    session.access(summary);
+                }
+                Message::DismissPermission(token) => session.dismiss_permission(token),
+                Message::Permission(prompt) => {
+                    if !session.permission(prompt) {
+                        self.send_app(&format!("~answer {} back\n", prompt.token))?;
+                    }
                 }
                 Message::Trmnl(report) => session.trmnl(report),
-                Message::Page(page) => session.page(page),
+                Message::GuestPage(launch, page) if self.guest_launch_v1 => {
+                    session.guest_page(launch, page);
+                }
+                Message::GuestReport(launch, report) if self.guest_launch_v1 => {
+                    session.guest_report(launch, report);
+                }
+                Message::LegacyPage(page) if !self.guest_launch_v1 => {
+                    if let Some(launch) = session.guest_launch() {
+                        session.guest_page(launch, page);
+                    }
+                }
+                Message::GuestPage(..) | Message::GuestReport(..) | Message::LegacyPage(_) => (),
                 Message::Toast(toast) => session.toast(toast, elapsed),
             }
+        }
+        if self.setup_started.is_some_and(|at| {
+            !session.ssh_setup_visible() || at.elapsed() >= Duration::from_secs(300)
+        }) {
+            self.setup_started = None;
+            session.ssh_setup(String::new());
+            self.send_app("~ssh-cancel\n")?;
         }
         if self.ready && session.take_resource_request() {
             self.send_app("?")?;
@@ -227,5 +418,29 @@ impl Drop for Emulator {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tagged_guest_page_preserves_the_owner_and_an_empty_body() {
+        let launch = GuestLaunch::parse("notes 7").unwrap();
+        let message = decode_guest_message("MINTLEY GUEST notes 7 MINTLEY PAGE 4e6f746573 \r\n");
+        assert!(matches!(message, Some(Message::GuestPage(owner, page))
+            if owner == launch && page.title() == "Notes" && page.body().is_empty()));
+    }
+
+    #[test]
+    fn tagged_rejections_are_guest_events_and_tagged_transfers_are_ignored() {
+        let launch = GuestLaunch::parse("notes 7").unwrap();
+        let rejection = decode_guest_message("MINTLEY GUEST notes 7 MINTLEY APP REJECTED invalid");
+        assert!(
+            matches!(rejection, Some(Message::GuestReport(owner, GuestReport::Rejected(apps::Failure::Invalid)))
+            if owner == launch)
+        );
+        assert!(decode_guest_message("MINTLEY GUEST notes 7 MINTLEY APP RECEIVED 64").is_none());
     }
 }

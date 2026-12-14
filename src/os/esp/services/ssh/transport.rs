@@ -49,23 +49,24 @@ pub(super) fn start(port: u16) -> io::Result<()> {
         // Package installs and app launches can inflate gzip on this thread.
         .stack_size(32 * 1024)
         .spawn(move || {
-            let _active = active;
-            if let Err(reason) = listen(port) {
+            let result = listen(port);
+            if let Err(reason) = result {
                 println!("MINTLEY SSH ERROR {reason}");
             }
+            super::finished(result.err(), active);
         })?;
     Ok(())
 }
 
 pub(super) fn stop() {
-    STOP.store(true, Ordering::Release);
+    super::password::stop_setup(|| STOP.store(true, Ordering::Release));
 }
 
 pub(super) fn stopping() -> bool {
     STOP.load(Ordering::Acquire)
 }
 
-struct ActiveServer;
+pub(super) struct ActiveServer;
 
 impl Drop for ActiveServer {
     fn drop(&mut self) {
@@ -125,10 +126,28 @@ impl<'a> Server<'a> {
             return;
         }
         if let Some(mut channel) = Channel::new(self, stream) {
-            match channel.accept() {
-                WS_SFTP_COMPLETE => channel.sftp(),
-                WS_SUCCESS => channel.run_command(),
+            // The one-time setup marker belongs only to this handshake.
+            let _ = super::password::take_setup_login();
+            let status = channel.accept();
+            let setup_login = super::password::take_setup_login();
+            match status {
+                WS_SUCCESS if setup_login && !stopping() => {
+                    let kind = unsafe { wolfSSH_GetSessionType(channel.ssh.as_ptr()) };
+                    if matches!(kind, WS_SHELL | WS_TERMINAL) {
+                        let _ = terminal::run_setup(&mut channel);
+                    }
+                }
+                WS_SFTP_COMPLETE if !setup_login && !stopping() => channel.sftp(),
+                WS_SUCCESS if !setup_login && !stopping() => channel.run_command(),
                 _ => (),
+            }
+            if setup_login {
+                super::password::clear_setup();
+                // A consumed code is no longer a credential. Never keep a
+                // listener alive when setup ended without a persistent one.
+                if AuthorizedKey::load().is_err() {
+                    STOP.store(true, Ordering::Release);
+                }
             }
         }
         // Drain client teardown before closing, so queued output and the SSH
@@ -155,6 +174,13 @@ fn listen(port: u16) -> Result<(), &'static str> {
     let server = Server::new(&wolf, &authorized)?;
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|_| "listen")?;
     listener.set_nonblocking(true).map_err(|_| "listen")?;
+    if stopping() {
+        return Ok(());
+    }
+    super::ready();
+    if stopping() {
+        return Ok(());
+    }
     println!("MINTLEY SSH READY {port}");
     let mut readiness = sys::pollfd {
         fd: listener.as_raw_fd(),
@@ -164,7 +190,7 @@ fn listen(port: u16) -> Result<(), &'static str> {
     while !stopping() && reboot::pending().is_none() {
         let ready = unsafe { sys::lwip_poll(&mut readiness, 1, IO_TIMEOUT.as_millis() as c_int) };
         if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            break;
+            return Err("listen");
         }
         if ready > 0 && !stopping() && reboot::pending().is_none() {
             match listener.accept() {
@@ -177,7 +203,7 @@ fn listen(port: u16) -> Result<(), &'static str> {
                 {
                     ()
                 }
-                Err(_) => break,
+                Err(_) => return Err("listen"),
             }
         }
     }

@@ -17,7 +17,11 @@ import tempfile
 
 PREFIX = "MINTLEY APP "
 RUNNER = Path(__file__).resolve().parents[2] / "firmware" / "run.sh"
-BASE_IMAGE = RUNNER.parents[1] / "target" / "esp32s3" / "mintley.bin"
+
+
+def firmware_image():
+    output = Path(os.environ.get("MINTLEY_FIRMWARE_OUTPUT") or RUNNER.parents[1] / "target")
+    return output / "esp32s3" / "mintley.bin"
 
 
 def leb(value):
@@ -61,6 +65,43 @@ def notifying_module(message):
     )
 
 
+def time_probe():
+    """Test-only guest: show local time and request next-minute refresh."""
+    # Store HH:MM as ASCII in guest memory. Function 0 is local_minutes;
+    # function 1 is show. Each digit computes from minutes since midnight.
+    def digit(offset, operations):
+        return (b"\x41" + bytes([offset]) + b"\x41\x30\x10\x00"
+                + operations + b"\x6a\x3a\x00\x00")
+
+    div60 = b"\x41\x3c\x6e"
+    rem60 = b"\x41\x3c\x70"
+    div10 = b"\x41\x0a\x6e"
+    rem10 = b"\x41\x0a\x70"
+    instructions = (digit(0, div60 + div10) + digit(1, div60 + rem10)
+                    + digit(3, rem60 + div10) + digit(4, rem10)
+                    + b"\x41\x00\x41\x05\x41\x08\x41\x0a\x10\x01\x1a\x41\x00")
+    body = b"\x00" + instructions + b"\x0b"
+    export = b"mintley_main"
+    memory = b"00:00\0\0\0Local time"
+    return (b"\0asm\x01\0\0\0"
+            + section(1, b"\x02\x60\x00\x01\x7f\x60\x04\x7f\x7f\x7f\x7f\x01\x7f")
+            + section(2, b"\x02\x07mintley\x0dlocal_minutes\x00\x00"
+                         b"\x07mintley\x04show\x00\x01")
+            + section(3, b"\x01\x00")
+            + section(5, b"\x01\x01\x01\x01")
+            + section(7, b"\x02" + leb(len(export)) + export + b"\x00\x02"
+                         + b"\x06memory\x02\x00")
+            + section(10, b"\x01" + leb(len(body)) + body)
+            + section(11, b"\x01\x00\x41\x00\x0b" + leb(len(memory)) + memory))
+
+
+def development_package(app_id, image, permissions, *, version=1):
+    app = app_id.encode("ascii")
+    assert 0 < len(app) <= 20
+    return (b"MINTDEV1" + app.ljust(20, b"\0")
+            + struct.pack("<QHHI", version, permissions, 0, len(image)) + image)
+
+
 TOAST = b"Saved offline"
 FIXTURES = {
     "healthy": module(b"\x01" * 32 + b"\x41\x2a"),  # Nops force two transfer chunks.
@@ -68,6 +109,7 @@ FIXTURES = {
     "budget": module(b"\x03\x40\x0c\x00\x0b\x41\x00"),  # Loop, branch to self.
     "memory": module(b"\x41\x80\x80\x04\x28\x02\x00", memory=True),  # Load at byte 65536.
     "toast": notifying_module(TOAST),
+    "probe": time_probe(),
 }
 
 
@@ -80,12 +122,15 @@ class Console:
         self.process.stdin.write(command.encode("ascii") + b"\n")
         await self.process.stdin.drain()
 
+    def observe(self, line):
+        self.recent.append(line)
+
     async def expect(self, expected, *, prefix=False, timeout=15):
         try:
             async with asyncio.timeout(timeout):
                 while line := await self.process.stdout.readline():
                     line = line.decode(errors="replace").strip()
-                    self.recent.append(line)
+                    self.observe(line)
                     if line == expected or (prefix and line.startswith(expected + " ")):
                         return line
         except TimeoutError as error:
@@ -96,16 +141,39 @@ class Console:
         await self.send(command)
         await self.expect(PREFIX + response)
 
-    async def install(self, app_id, package, expected="INSTALLED"):
+    async def heap(self, label=None):
+        await self.send("~heap")
+        fields = (await self.expect("MINTLEY HEAP", prefix=True)).split()
+        values = tuple(map(int, fields[2:]))
+        total, free, minimum, external, available, low = values
+        assert 0 < minimum <= free <= total and 0 <= low <= available <= external
+        if label:
+            print("Heap", label, *values, flush=True)
+        return values
+
+    async def install(self, app_id, package, expected="INSTALLED", *, closes=None):
         await self.command(f"~begin {app_id} {len(package)}", "RECEIVED 0")
         for offset in range(0, len(package), 64):
             chunk = package[offset : offset + 64]
             await self.command(f"~data {chunk.hex()}", f"RECEIVED {offset + len(chunk)}")
-        await self.command("~commit", expected)
+        await self.send("~commit")
+        if closes is not None:
+            await self.expect(f"MINTLEY GUEST {closes} MINTLEY APP CLOSED")
+        await self.expect(PREFIX + expected)
 
     async def run(self, app_id, result):
         await self.command(f"~run {app_id}", "RUNNING")
         await self.expect(PREFIX + result)
+
+    async def allow(self, app_id, permission, choice="always", *, scope=None):
+        line = await self.expect("MINTLEY PERMISSION", prefix=True)
+        fields = line.split()
+        expected = [app_id, str(permission)]
+        if scope is not None:
+            expected.append(str(scope))
+        assert fields[3:] == expected, line
+        assert int(fields[2]) > 0
+        await self.send(f"~answer {fields[2]} {choice}")
 
     async def catalog(self, *app_ids, request=True):
         if request:
@@ -117,18 +185,18 @@ class Console:
 
 
 @asynccontextmanager
-async def emulator(state, name, *options):
+async def emulator(state, name, *options, timeout="120s", console_type=Console):
     log_path = state.parent / f"{name}.log"
     with log_path.open("wb") as log:
         process = await asyncio.create_subprocess_exec(
-            "bash", str(RUNNER), "--timeout", "120s", *options,
+            "bash", str(RUNNER), "--timeout", timeout, *options,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=log,
             env={**os.environ, "MINTLEY_ESP_STATE": str(state)},
             start_new_session=True,
         )
-        console = Console(process)
+        console = console_type(process)
         try:
             await console.expect("MINTLEY READY")
             yield console
@@ -154,7 +222,7 @@ async def emulator(state, name, *options):
 
 
 def image_digest():
-    with BASE_IMAGE.open("rb") as image:
+    with firmware_image().open("rb") as image:
         return hashlib.file_digest(image, "sha256").hexdigest()
 
 
@@ -164,12 +232,15 @@ async def smoke(sdk_example=None):
         with tempfile.TemporaryDirectory(prefix="mintley-apps-") as temp:
             state = Path(temp) / "nvs.bin"
             async with emulator(state, "install") as console:
-                await console.catalog("clock", request=False)
+                scoped_guest = "MINTLEY GUEST_LAUNCH 1" in console.recent
+                await console.catalog(request=False)
+                # The native Clock ID cannot be used for a guest transfer.
+                await console.command("~begin clock 1", "REJECTED transfer")
                 await console.install("demo", gzip.compress(FIXTURES["healthy"], mtime=0))
                 # Reject corrupt and oversized replacements without losing the last commit.
                 await console.install("demo", gzip.compress(FIXTURES["trap"])[:-1], "REJECTED invalid")
                 await console.install("demo", gzip.compress(bytes(16 * 1024 + 1)), "REJECTED invalid")
-                for builtin in ("settings", "focus", "trmnl"):
+                for builtin in ("settings", "focus", "trmnl", "clock"):
                     await console.command(f"~uninstall {builtin}", "REJECTED protected")
                 await console.run("demo", "RESULT 42")
 
@@ -186,24 +257,50 @@ async def smoke(sdk_example=None):
                     await console.expect("MINTLEY FRAME RUNNING", prefix=True)
                     await console.send("3")
                     await console.expect("MINTLEY FRAME READY")
-                await console.install("demo", FIXTURES["toast"])
+                await console.install("demo", development_package("demo", FIXTURES["toast"], 1 << 2))
                 await console.command("~run demo", "RUNNING")
+                await console.allow("demo", 2)
                 await console.expect(f"MINTLEY TOAST {TOAST.hex()}")
                 await console.expect("MINTLEY APP RESULT 42")
                 if sdk_example:
-                    await console.install("demo", sdk_example.read_bytes())
+                    await console.install("demo", development_package("demo", sdk_example.read_bytes(), 1 << 2))
                     await console.command("~run demo", "RUNNING")
                     title = b"Notes".hex()
                     body = b"Ready to work offline.\nUse the touchbar to return Home.".hex()
-                    await console.expect(f"MINTLEY PAGE {title} {body}")
+                    page = f"MINTLEY PAGE {title} {body}"
+                    await console.expect(page)
+                    result = "MINTLEY APP RESULT 0"
+                    if scoped_guest:
+                        # Reopen while Notes is still waiting for its first answer.
+                        await console.expect("MINTLEY PERMISSION", prefix=True)
+                        await console.command("~close", "CLOSED")
+                        await console.send("~launch demo 1")
+                        await console.expect("MINTLEY GUEST demo 1 MINTLEY APP RUNNING")
+                        await console.expect(f"MINTLEY GUEST demo 1 {page}")
+                        prompt = await console.expect("MINTLEY PERMISSION", prefix=True)
+                        await console.send("s")
+                        await console.expect("MINTLEY POWER ASLEEP")
+                        await console.expect(f"MINTLEY DISMISS_PERMISSION {prompt.split()[2]}")
+                        await console.send("s")
+                        await console.expect("MINTLEY POWER AWAKE")
+                        await console.send("~visible demo")
+                        result = "MINTLEY GUEST demo 1 MINTLEY APP RESULT 0"
+                    await console.allow("demo", 2)
                     await console.expect(f"MINTLEY TOAST {b'Notes ready'.hex()}")
-                    await console.expect("MINTLEY APP RESULT 0")
+                    await console.expect(result)
+                    if scoped_guest:
+                        await console.command("~close", "CLOSED")
+                        await console.send("~launch demo 2")
+                        await console.expect("MINTLEY GUEST demo 2 MINTLEY APP RUNNING")
+                        await console.expect(f"MINTLEY GUEST demo 2 {page}")
+                        await console.expect("MINTLEY GUEST demo 2 MINTLEY APP RESULT 0")
                 app_ids = [f"app-{number:02}" for number in range(12)]
-                await console.install("demo", FIXTURES["healthy"])
+                previous = "demo 2" if sdk_example and scoped_guest else None
+                await console.install("demo", FIXTURES["healthy"], closes=previous)
                 for app_id in app_ids:
                     await console.install(app_id, FIXTURES["healthy"])
-                await console.catalog("clock", "demo", *app_ids, request=False)
-                await console.command("~uninstall clock", "REMOVED")
+                await console.catalog("demo", *app_ids, request=False)
+                await console.command("~uninstall clock", "REJECTED protected")
 
             async with emulator(state, "restart") as console:
                 await console.catalog("demo", *app_ids, request=False)
@@ -222,6 +319,8 @@ async def smoke(sdk_example=None):
     print("Wasm install, notifications, fault isolation, system protection, and multi-app flash persistence passed.")
     if sdk_example:
         print("Rust SDK example submitted its page and toast through the ESP32-S3 app host.")
+        if scoped_guest:
+            print("Tagged Notes resumed after reopening and standby, and closed on replacement.")
 
 
 async def client(*args, data=None, code=0):
@@ -249,7 +348,7 @@ async def package_server(package):
             request = await reader.readline()
             while await reader.readline() not in (b"\r\n", b""):
                 pass
-            if request.startswith((b"GET /clock.wasm ", b"GET /clock.wasm.gz ")):
+            if request.startswith((b"GET /probe.wasm ", b"GET /probe.wasm.gz ")):
                 body = gzip.compress(package, mtime=0) if b".gz " in request else package
                 writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n".encode())
                 writer.write(b"Connection: close\r\n\r\n" + body)
@@ -265,7 +364,7 @@ async def package_server(package):
         yield server.sockets[0].getsockname()[1]
 
 
-async def clock_minute(console, *, timeout=15):
+async def probe_minute(console, *, timeout=15):
     line = await console.expect("MINTLEY PAGE", prefix=True, timeout=timeout)
     _, _, title, body = line.split()
     assert bytes.fromhex(body) == b"Local time"
@@ -275,7 +374,8 @@ async def clock_minute(console, *, timeout=15):
     return int(hour) * 60 + int(minute)
 
 
-async def smoke_ssh(clock_package=None):
+async def smoke_ssh():
+    probe_package = FIXTURES["probe"]
     with tempfile.TemporaryDirectory(prefix="mintley-ssh-") as temp:
         root = Path(temp)
         state = root / "nvs.bin"
@@ -330,21 +430,20 @@ async def smoke_ssh(clock_package=None):
             assert b".hidden" in await ssh("cat listing")
             assert (await ssh("ls -- /etc/keyboard")).strip() == b"/etc/keyboard"
             assert b"ID=mintley" in await ssh("/bin/cat /etc/os-release")
-            assert b"clock" in await ssh("ls /usr/bin")
+            assert b"clock" not in await ssh("ls /usr/bin")
             assert b"cat" in await ssh("ls /bin")
             await ssh("echo sv > /etc/keyboard")
             assert (await ssh("cat /etc/keyboard")).strip() == b"sv"
             await ssh("echo denied > /bin/cat", code=2)
             assert b"built-in" in await ssh("cat /bin/cat")
             assert b"settings [system] Settings" in await ssh("apps list")
-            assert b"clock" in (await ssh("apps list")).splitlines()
+            assert b"clock [system] Clock" in (await ssh("apps list")).splitlines()
             assert b"System apps cannot be removed" in await ssh("apps remove settings", code=1)
-            if clock_package:
-                async with package_server(clock_package) as http_port:
-                    install = f"apps install-url clock http://localhost:{http_port}/clock.wasm"
-                    assert b"Could not download" in await ssh(install, code=1)
-            assert b"Removed clock" in await ssh("apps remove clock")
-            await console.catalog(request=False)
+            assert b"System apps cannot be removed" in await ssh("apps remove clock", code=1)
+            async with package_server(probe_package) as http_port:
+                install = f"apps install-url probe http://localhost:{http_port}/probe.wasm"
+                assert b"Could not download" in await ssh(install, code=1)
+                assert b"Invalid" in await ssh(f"apps install-url clock http://localhost:{http_port}/probe.wasm", code=1)
             await ssh("mkdir drafts; cd drafts; printf 'hello' | cat > note.txt")
             assert await ssh("cat drafts/note.txt") == b"hello"
             terminal = await client(
@@ -363,6 +462,7 @@ async def smoke_ssh(clock_package=None):
                 data=f"put {fixture} hello.wasm\nget /home/hello.wasm {downloaded}\nls /bin\nls /etc\nls /var\n".encode(),
             )
             assert downloaded.read_bytes() == FIXTURES["healthy"]
+            assert b"Invalid" in await ssh("apps install clock hello.wasm", code=1)
             await client(
                 "sftp", *common, "-P", port, "-i", str(key), "-b", "-", address,
                 data=f"put {fixture} /bin/cat\n".encode(), code=1,
@@ -383,32 +483,30 @@ async def smoke_ssh(clock_package=None):
             assert b"Removed hello" in await ssh("apps remove hello")
             assert b"hello" not in await ssh("ls /usr/bin")
             await console.catalog(request=False)
-            if clock_package:
-                async with package_server(clock_package) as http_port:
-                    install = f"apps install-url clock http://localhost:{http_port}/clock.wasm"
-                    assert b"Installed clock" in await ssh(install + ".gz")
-                    await console.catalog("clock", request=False)
-                    await console.command("~run clock", "RUNNING")
-                    minute = await clock_minute(console)
-                    assert await clock_minute(console, timeout=70) == (minute + 1) % 1440
-                    await console.command("~close", "CLOSED")
-                    assert b"Removed clock" in await ssh("apps remove clock")
-                    await console.catalog(request=False)
-                    assert b"Installed clock" in await ssh(install)
-                    await console.catalog("clock", request=False)
+            async with package_server(probe_package) as http_port:
+                install = f"apps install-url probe http://localhost:{http_port}/probe.wasm"
+                assert b"Installed probe" in await ssh(install + ".gz")
+                await console.catalog("probe", request=False)
+                await console.command("~run probe", "RUNNING")
+                minute = await probe_minute(console)
+                assert await probe_minute(console, timeout=70) == (minute + 1) % 1440
+                await console.command("~close", "CLOSED")
+                assert b"Removed probe" in await ssh("apps remove probe")
+                await console.catalog(request=False)
+                assert b"Installed probe" in await ssh(install)
+                await console.catalog("probe", request=False)
         async with emulator(state, "ssh-rekey", "--ssh-port", port, "--ssh-key", f"{wrong_key}.pub") as console:
             await ready(console)
             await ssh("apps list", code=255)
             contents = await ssh("apps list", identity=wrong_key)
             assert b"settings [system] Settings" in contents
-            if clock_package:
-                assert b"clock" in contents.splitlines()
+            assert b"clock [system] Clock" in contents.splitlines()
+            assert b"probe" in contents.splitlines()
             assert b"Restarting Mintley" in await ssh("reboot", identity=wrong_key)
             await console.expect("MINTLEY READY", timeout=15)
         assert known_hosts.read_bytes() == host_key
     print("SSH authentication, shell, SFTP, app management, and host key persistence passed.")
-    if clock_package:
-        print("Clock updated at a minute boundary, uninstalled, reinstalled from localhost, and survived restart.")
+    print("The Wasm time probe refreshed at a minute boundary and survived download and restart.")
 
 
 def small_bitmap():
@@ -447,6 +545,8 @@ async def smoke_trmnl():
                     display.update(image_url="", refresh_rate=4, action="sleep")
                 elif display_requests == 4:
                     display.update(filename="stock-b.bmp", image_url=f"http://10.0.2.1:{http_port}/next.bmp")
+                elif display_requests == 5:
+                    display.update(refresh_rate=4)
                 body = json.dumps(display).encode()
             else:
                 image_requests += 1
@@ -480,11 +580,14 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY SSH READY 22")
                 await console.send("^i")
                 await console.expect("MINTLEY TRMNL PREFERENCES local 900 0")
+                await console.send("^foreground 1")
                 await console.send("^o")
                 await console.expect("MINTLEY TRMNL STATE empty")
+                await console.heap("trmnl-empty")
                 await client(
                     "sftp", "-F", "/dev/null", "-P", ssh_port, "-i", str(key),
                     "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                    "-o", "IdentityAgent=none", "-o", "GlobalKnownHostsFile=/dev/null",
                     "-o", "StrictHostKeyChecking=accept-new",
                     "-o", f"UserKnownHostsFile={root / 'known_hosts'}",
                     "-b", "-", "mintley@127.0.0.1",
@@ -495,6 +598,7 @@ async def smoke_trmnl():
                 await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
                 assert display_requests == 0
+                await console.heap("trmnl-local")
                 await console.send("^c")
                 await console.send("^interval 1800")
                 await console.expect("MINTLEY TRMNL PREFERENCES local 1800 0")
@@ -507,6 +611,7 @@ async def smoke_trmnl():
                 await console.send("^source custom")
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.send("^o")
+                await console.allow("trmnl", 1)
                 await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
                 assert display_requests == 1
@@ -514,22 +619,26 @@ async def smoke_trmnl():
                 await console.expect(f"MINTLEY TRMNL DATA {alternate.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
                 assert (display_requests, image_requests) == (2, 2)
+                await console.heap("trmnl-online")
                 await console.send("^status")
                 await console.expect("MINTLEY TRMNL STATUS custom current updated", prefix=True)
                 await console.send("^n")
                 await console.expect("MINTLEY TRMNL STATE current")
                 assert (display_requests, image_requests) == (3, 2)
+                await console.send("^background 1")
+                await console.allow("trmnl", 6)
+                await console.expect("MINTLEY TRMNL BACKGROUND 1")
                 await console.send("^c")
+                await console.send("^foreground 0")
                 await console.send("s")
                 await console.expect("MINTLEY POWER ASLEEP")
-                await console.send("^background 1")
-                await console.expect("MINTLEY TRMNL BACKGROUND 1")
                 # The check-in is due during sleep. It should run after wake with the viewer closed.
                 await asyncio.sleep(5)
                 assert (display_requests, image_requests) == (3, 2)
                 await console.send("s")
                 await console.expect("MINTLEY POWER AWAKE")
                 await asyncio.wait_for(received_next_frame.wait(), timeout=12)
+                await console.send("^foreground 1")
                 await console.send("^resume")
                 await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
                 await console.expect("MINTLEY TRMNL STATE current")
@@ -542,17 +651,64 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY TRMNL STATUS custom current unchanged", prefix=True)
                 assert not any(line.startswith("MINTLEY TRMNL IMAGE ") for line in console.recent)
                 assert (display_requests, image_requests) == (5, 4)
-                await console.send("^c")
                 await console.send("^background 0")
                 await console.expect("MINTLEY TRMNL BACKGROUND 0")
+                await console.send("^c")
+                await console.send("^foreground 0")
+                # The same four-second deadline that refreshed behind Home
+                # above must now pass without another display request.
+                await asyncio.sleep(5)
+                await console.heap("trmnl-closed")
+                assert (display_requests, image_requests) == (5, 4)
             async with emulator(state, "trmnl-offline") as console:
+                await console.send("^foreground 1")
                 await console.send("^o")
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.expect("MINTLEY TRMNL STATE offline")
                 await console.send("^source cloud")
                 await console.expect("MINTLEY TRMNL PREFERENCES cloud 1800 1")
+                await console.send("^identity")
+                await console.expect("MINTLEY TRMNL PAIRING ready - -")
+                # Changing the playback target cancels the exact suspended
+                # operation. A late reply cannot grant access or resume it.
                 await console.send("^pair")
-                await console.expect("MINTLEY TRMNL PAIRING offline", prefix=True)
+                previous = (await console.expect("MINTLEY PERMISSION", prefix=True)).split()
+                assert previous[3:] == ["trmnl", "0"]
+                await console.send("^source local")
+                await console.expect(f"MINTLEY DISMISS_PERMISSION {previous[2]}")
+                await console.expect("MINTLEY TRMNL PREFERENCES local 1800 1")
+                await console.send(f"~answer {previous[2]} always")
+                await console.send("^source cloud")
+                await console.expect("MINTLEY TRMNL PREFERENCES cloud 1800 1")
+                await console.send("^pair")
+                await console.allow("trmnl", 0)
+                old = (await console.expect("MINTLEY PERMISSION", prefix=True)).split()
+                assert old[3:] == ["trmnl", "5", "5"]
+                await console.send("^foreground 0")
+                await console.expect(f"MINTLEY DISMISS_PERMISSION {old[2]}")
+                await console.send(f"~answer {old[2]} always")
+                await console.send("^foreground 1")
+                await console.send("^identity")
+                await console.expect("MINTLEY TRMNL PAIRING ready - -")
+                await console.send("^pair")
+                await console.allow("trmnl", 5, "deny", scope=5)
+                await console.expect("MINTLEY TRMNL PAIRING unavailable - -")
+                await console.send("^identity")
+                await console.expect("MINTLEY TRMNL PAIRING ready - -")
+                await console.send("~inspect trmnl")
+                denied = (await console.expect("MINTLEY ACCESS", prefix=True)).split()
+                assert int(denied[5]) & 32 and denied[14] == "5"
+                await console.send(f"~change {denied[2]} 5 ask")
+                await console.expect("MINTLEY ACCESS", prefix=True)
+                await console.send("^pair")
+                await console.allow("trmnl", 5, "open", scope=5)
+                identity = await console.expect("MINTLEY TRMNL PAIRING offline", prefix=True)
+                virtual_mac = identity.split()[4]
+                assert (int(virtual_mac.split(":")[0], 16) & 3) == 2
+                await console.send("^foreground 0")
+                await console.send("^identity")
+                await console.expect("MINTLEY TRMNL PAIRING ready - -")
+                await console.send("^foreground 1")
                 await console.send("^source custom")
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.expect("MINTLEY TRMNL STATE offline")
@@ -562,6 +718,7 @@ async def smoke_trmnl():
                 await console.expect("MINTLEY HIDE-NAV 1")
                 if not any("MINTLEY RADIO WIFI STATE connected" in line for line in console.recent):
                     await console.expect("MINTLEY RADIO WIFI STATE connected", prefix=True)
+                await console.send("^foreground 1")
                 await console.send("^o")
                 await console.expect("MINTLEY TRMNL PREFERENCES custom 1800 1")
                 await console.expect(f"MINTLEY TRMNL DATA {bitmap.hex()}")
@@ -571,17 +728,16 @@ async def smoke_trmnl():
                 await console.send("^source local")
                 await console.expect("MINTLEY TRMNL PREFERENCES local 1800 1")
                 await console.send("^identity")
-                identity = await console.expect("MINTLEY TRMNL PAIRING ready", prefix=True)
-                virtual_mac = identity.split()[4]
-                assert (int(virtual_mac.split(":")[0], 16) & 3) == 2
+                await console.expect("MINTLEY TRMNL PAIRING ready - -")
                 await console.send("^device-token mintley-local-test-fixture")
-                await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
+                await console.expect("MINTLEY TRMNL PAIRING linked - -")
         async with emulator(state, "trmnl-restart") as console:
             await console.expect("MINTLEY HIDE-NAV 1")
             await console.send("~hide-nav 0")
             await console.expect("MINTLEY HIDE-NAV 0")
             await console.send("^identity")
-            await console.expect(f"MINTLEY TRMNL PAIRING linked {virtual_mac} -")
+            await console.expect("MINTLEY TRMNL PAIRING linked - -")
+            await console.send("^foreground 1")
             await console.send("^o")
             await console.expect("MINTLEY TRMNL PREFERENCES local 1800 1")
             await console.expect("MINTLEY TRMNL BACKGROUND 0")
@@ -606,14 +762,13 @@ if __name__ == "__main__":
     parser.add_argument("--ssh", action="store_true", help="check OpenSSH and SFTP over emulator networking")
     parser.add_argument("--trmnl", action="store_true", help="check local and custom TRMNL playlists")
     parser.add_argument("--sdk-example", type=Path, metavar="WASM", help="check the built Rust Notes example")
-    parser.add_argument("--clock", type=Path, metavar="WASM", help="test Clock and localhost installation with --ssh")
     options = parser.parse_args()
     if options.fixtures:
         options.fixtures.mkdir(parents=True, exist_ok=True)
         for name, package in FIXTURES.items():
             (options.fixtures / f"{name}.wasm").write_bytes(package)
     elif options.ssh:
-        asyncio.run(smoke_ssh(options.clock.read_bytes() if options.clock else None))
+        asyncio.run(smoke_ssh())
     elif options.trmnl:
         asyncio.run(smoke_trmnl())
     else:

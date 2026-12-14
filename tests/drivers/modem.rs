@@ -96,10 +96,59 @@ fn joining_quotes_fields_and_rejects_control_bytes() {
 }
 
 #[test]
+fn station_hostname_is_sent_before_join_for_each_association() {
+    let join = br#"AT+CWJAP="example","""#;
+    let mut link = from_reply(b"OK\r\nWIFI GOT IP\r\nOK\r\nOK\r\nWIFI GOT IP\r\nOK\r\n");
+    assert_eq!(link.join_station(join, "trmnl-x-mintley"), Ok(true));
+    assert_eq!(link.join_station(join, "desk-2"), Ok(true));
+    assert_eq!(
+        link.port.tx,
+        b"AT+CWHOSTNAME=\"trmnl-x-mintley\"\r\nAT+CWJAP=\"example\",\"\"\r\n\
+          AT+CWHOSTNAME=\"desk-2\"\r\nAT+CWJAP=\"example\",\"\"\r\n"
+    );
+}
+
+#[test]
+fn rejected_hostname_command_still_joins_but_transport_failure_stops() {
+    let mut link = from_reply(b"ERROR\r\nWIFI GOT IP\r\nOK\r\n");
+    let join = br#"AT+CWJAP="example","""#;
+    assert_eq!(link.join_station(join, "mintley"), Ok(false));
+    assert!(link.online);
+    let mut link = from_reply(b"");
+    assert_eq!(link.join_station(join, "mintley"), Err(Error::Timeout));
+    assert_eq!(link.port.tx, b"AT+CWHOSTNAME=\"mintley\"\r\n");
+}
+
+#[test]
+fn invalid_station_names_never_generate_at_commands() {
+    for name in [
+        "",
+        "-mintley",
+        "mintley-",
+        "desk x",
+        "mixedCase",
+        "host.local",
+        "mïntley",
+        "name\"\r\nAT",
+        "abcdefghijklmnopqrstuvwxyz0",
+    ] {
+        let mut link = from_reply(b"");
+        assert_eq!(link.join_station(b"join", name), Err(Error::Rejected));
+        assert!(link.port.tx.is_empty());
+    }
+    assert!(Hostname::is_wifi_label("abcdefghijklmnopqrstuvwxyz"));
+}
+
+#[test]
 fn tunnel_keeps_authority_out_of_request_target_and_rejects_injection() {
-    let endpoint = Destination::https("https://a.example:8443/path?q=1").unwrap();
+    let endpoint = Destination::parse("https://a.example:8443/path?q=1", false).unwrap();
     assert_eq!(endpoint.authority, "a.example:8443");
     assert_eq!(endpoint.target, "/path?q=1");
+    assert_eq!(endpoint.tls_server_name(), Some("a.example"));
+    assert_eq!(
+        endpoint.loopback_url(47500),
+        "https://127.0.0.1:47500/path?q=1"
+    );
     let mut link = from_reply(b"OK\r\nOK\r\nOK\r\nCONNECT\r\nOK\r\n");
     link.tcp_connect(&endpoint).unwrap();
     assert!(
@@ -115,8 +164,59 @@ fn tunnel_keeps_authority_out_of_request_target_and_rejects_injection() {
         "https://a:0/",
         "https://a/#\r\n",
     ] {
-        assert!(Destination::https(bad).is_none());
+        assert!(Destination::parse(bad, false).is_none());
     }
+}
+
+#[test]
+fn tunnel_uses_http_only_for_approved_private_addresses() {
+    let endpoint = Destination::parse("http://192.168.1.22?x=1", true).unwrap();
+    assert_eq!(endpoint.authority, "192.168.1.22");
+    assert_eq!(endpoint.tls_server_name(), None);
+    assert_eq!(endpoint.loopback_url(47500), "http://127.0.0.1:47500/?x=1");
+    assert_eq!(endpoint.origin(), "http://192.168.1.22");
+    let mut link = from_reply(b"OK\r\nOK\r\nOK\r\nCONNECT\r\nOK\r\n");
+    link.tcp_connect(&Destination::parse(&endpoint.origin(), true).unwrap())
+        .unwrap();
+    assert!(
+        link.port
+            .tx
+            .ends_with(b"AT+CIPSTART=\"TCP\",\"192.168.1.22\",80\r\n")
+    );
+
+    let endpoint = Destination::parse("http://10.0.0.2:8080/a", true).unwrap();
+    assert_eq!(endpoint.authority, "10.0.0.2:8080");
+    assert_eq!(endpoint.loopback_url(47500), "http://127.0.0.1:47500/a");
+    assert_eq!(
+        Destination::parse(&endpoint.origin(), true).unwrap().port,
+        8080
+    );
+
+    for (url, local_http) in [
+        ("http://10.0.0.2/a", false),
+        ("http://1.1.1.1/a", true),
+        ("http://a.example/a", true),
+        ("http://010.0.0.2/a", true),
+        ("http://10.0.0.2@127.0.0.1/a", true),
+    ] {
+        assert!(Destination::parse(url, local_http).is_none(), "{url}");
+    }
+}
+
+#[test]
+fn http_opt_in_keeps_https_encrypted_with_its_original_server_name() {
+    let endpoint = Destination::parse("https://10.0.0.2/a", true).unwrap();
+    assert_eq!(endpoint.origin(), "https://10.0.0.2");
+    assert_eq!(endpoint.loopback_url(47500), "https://127.0.0.1:47500/a");
+    assert_eq!(endpoint.tls_server_name(), Some("10.0.0.2"));
+    let mut link = from_reply(b"OK\r\nOK\r\nOK\r\nCONNECT\r\nOK\r\n");
+    link.tcp_connect(&Destination::parse(&endpoint.origin(), true).unwrap())
+        .unwrap();
+    assert!(
+        link.port
+            .tx
+            .ends_with(b"AT+CIPSTART=\"TCP\",\"10.0.0.2\",443\r\n")
+    );
 }
 
 #[test]
@@ -149,6 +249,24 @@ fn send_requires_prompt_and_final_confirmation() {
     let mut link = from_reply(b"OK\r\n>WIFI DISCONNECT\r\nSEND FAIL\r\n");
     link.online = true;
     assert_eq!(link.send(b"test"), Err(Error::Rejected));
+    assert!(!link.online);
+}
+
+#[test]
+fn station_query_accepts_only_the_live_station_address() {
+    let mut link = from_reply(
+        b"+CIPSTA:ip:\"192.0.2.14\"\r\n+CIPSTA:gateway:\"192.0.2.1\"\r\n+CIPSTA:netmask:\"255.255.255.0\"\r\nOK\r\n\
+          +CIPSTA:ip:\"0.0.0.0\"\r\nOK\r\n+CIPSTA:ip:\"bad\"\r\nOK\r\nERROR\r\n\
+          +CIPSTA:ip:\"192.0.2.15\"\r\nWIFI DISCONNECT\r\nOK\r\n",
+    );
+    link.online = true;
+    assert_eq!(link.station_address(), Ok(Some([192, 0, 2, 14].into())));
+    assert_eq!(link.port.tx, b"AT+CIPSTA?\r\n");
+    assert_eq!(link.station_address(), Ok(None));
+    assert_eq!(link.station_address(), Ok(None));
+    assert_eq!(link.station_address(), Err(Error::Rejected));
+    assert!(link.online);
+    assert_eq!(link.station_address(), Ok(None));
     assert!(!link.online);
 }
 

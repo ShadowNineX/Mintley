@@ -39,3 +39,19 @@ fn reads_mono_bmp_and_rejects_truncation() {
     assert_eq!(frame.bitmap().gray(1, 0), 15);
     assert!(Frame::decode(&bmp[..62]).is_err());
 }
+
+#[test]
+fn decoded_image_budget_accepts_both_orientations_and_rejects_oversize() {
+    for size in [Size::new(1872, 1404), Size::new(1404, 1872)] {
+        assert_eq!(Frame::new(size).unwrap().packed.len(), 1_314_144);
+    }
+    for size in [
+        Size::new(0, 1),
+        Size::new(1873, 1),
+        Size::new(1, 1873),
+        Size::new(1872, 1405),
+        Size::new(u32::MAX, u32::MAX),
+    ] {
+        assert!(Frame::new(size).is_err());
+    }
+}

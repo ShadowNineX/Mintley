@@ -6,8 +6,6 @@ use crate::drivers::{
 };
 use std::{ffi::CStr, io};
 
-pub use crate::drivers::identity::device_mac;
-
 pub fn online() -> bool {
     wifi::online()
 }
@@ -82,4 +80,62 @@ pub fn download(
         }
     }
     Err(io::Error::other("too many redirects"))
+}
+
+/// A checked download for trusted built-ins. Authorize every destination before
+/// opening it, including redirect targets; the ordinary system API is unchanged.
+pub fn download_checked(
+    mut url: String,
+    limit: usize,
+    allow_http: bool,
+    mut allow: impl FnMut(&str) -> bool,
+) -> io::Result<Vec<u8>> {
+    for _ in 0..=4 {
+        if !allow(&url) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "destination denied",
+            ));
+        }
+        match get(&url).allow_local_http(allow_http).send(limit)? {
+            Response::Body(body) => return Ok(body),
+            Response::Redirect(next) if next.starts_with('/') && !next.starts_with("//") => {
+                let (scheme, address) = url.split_once("://").ok_or(io::ErrorKind::InvalidInput)?;
+                let authority = address
+                    .split(['/', '?', '#'])
+                    .next()
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                url = format!("{scheme}://{authority}{next}");
+            }
+            Response::Redirect(next) => url = next,
+        }
+    }
+    Err(io::Error::other("too many redirects"))
+}
+
+/// A separate path for untrusted apps. The portable policy admits only numeric
+/// addresses, so the HTTP client cannot resolve a different destination.
+pub(crate) fn app_fetch(
+    url: &str,
+    local: bool,
+    max_bytes: usize,
+    authorize: impl Fn() -> Result<(), mintley::api::request::Status>,
+) -> Result<Vec<u8>, mintley::api::request::Status> {
+    use mintley::api::request::Status;
+    use mintley::os::network_policy::{self, Response as AppResponse};
+
+    if !online() {
+        return Err(Status::Failed);
+    }
+    network_policy::fetch(
+        url,
+        local,
+        max_bytes,
+        authorize,
+        |url, limit, allow_http| match http::request(url, &[], None, limit, allow_http) {
+            Ok(Response::Body(body)) => Ok(AppResponse::Body(body)),
+            Ok(Response::Redirect(next)) => Ok(AppResponse::Redirect(next)),
+            Err(_) => Err(Status::Failed),
+        },
+    )
 }

@@ -1,11 +1,12 @@
 use super::{Navigation, Shortcut, Trmnl};
-use crate::apps::trmnl::{
+use crate::trmnl::{
+    PlayerCommand,
     account::{REFRESH_PRESETS, interval_label},
     special::Special,
-    wire::{AccountStatus, Pairing, READ_SETTINGS, Source, Status},
+    wire::{AccountStatus, Pairing, Source, Status},
 };
-use crate::os::{display::Rotation, touch::Zone};
-use crate::ui::{Control, SettingsView};
+use crate::views::{Control, SettingsView};
+use mintley_api::native::{display::Rotation, touch::Zone};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum SettingsPage {
@@ -63,12 +64,20 @@ impl Row {
 }
 
 impl Trmnl {
-    pub fn open_settings(&mut self, from_player: bool) -> String {
+    pub fn showing_device(&self) -> bool {
+        self.page == SettingsPage::Device
+    }
+
+    pub fn open_settings(&mut self, from_player: bool) -> PlayerCommand {
         self.player_settings = from_player;
         self.page = SettingsPage::Menu;
         self.focus = 1;
         self.account = AccountStatus::Loading;
-        READ_SETTINGS.into()
+        if from_player {
+            PlayerCommand::PauseForSettings
+        } else {
+            PlayerCommand::ReadSettings
+        }
     }
 
     pub fn settings_input(&mut self, shortcut: Shortcut) -> Navigation {
@@ -133,24 +142,26 @@ impl Trmnl {
                         self.focus = 0;
                         return Navigation::None;
                     }
-                    SettingsPage::Pairing => "^identity\n".into(),
-                    SettingsPage::Refresh if self.source == Source::Cloud && self.wifi_online => {
+                    SettingsPage::Pairing => PlayerCommand::Identity,
+                    SettingsPage::Refresh | SettingsPage::Device
+                        if self.source == Source::Cloud && self.wifi_online =>
+                    {
                         self.account = AccountStatus::Loading;
                         self.focus = 0;
-                        READ_SETTINGS.into()
+                        PlayerCommand::ReadSettings
                     }
                     _ => return Navigation::None,
                 }
             }
-            Action::Source(source) => format!("^source {}\n", source.code()),
+            Action::Source(source) => PlayerCommand::Source(source),
             Action::Interval(seconds) => {
                 self.account = AccountStatus::Loading;
                 self.focus = 0;
-                format!("^interval {seconds}\n")
+                PlayerCommand::Interval(seconds)
             }
-            Action::Fullscreen => format!("^fullscreen {}\n", u8::from(!self.fullscreen)),
-            Action::Background => format!("^background {}\n", u8::from(!self.background)),
-            Action::Rotate(rotation) => format!("^rotate {}\n", rotation.degrees()),
+            Action::Fullscreen => PlayerCommand::Fullscreen(!self.fullscreen),
+            Action::Background => PlayerCommand::Background(!self.background),
+            Action::Rotate(rotation) => PlayerCommand::Rotate(rotation),
             Action::ConnectWifi => return Navigation::ConnectWifi,
             Action::Special(action) => {
                 self.status = Status::Syncing;
@@ -159,7 +170,7 @@ impl Trmnl {
             Action::Pair => {
                 self.pairing = Pairing::Connecting;
                 self.focus = 0;
-                "^pair\n".into()
+                PlayerCommand::Pair
             }
         };
         Navigation::Command(command)
@@ -338,13 +349,12 @@ impl Trmnl {
                     Row::new(
                         "Pair with website",
                         "",
-                        (self.mac.is_some() && self.pairing != Pairing::Connecting)
-                            .then_some(Action::Pair),
+                        (self.pairing != Pairing::Connecting).then_some(Action::Pair),
                     )
                 },
                 Row::new(
                     "Device MAC address",
-                    self.mac.as_deref().unwrap_or("Unavailable"),
+                    self.mac.as_deref().unwrap_or("Not shared"),
                     None,
                 ),
                 Row::new(
@@ -358,26 +368,49 @@ impl Trmnl {
                     None,
                 ),
             ],
-            SettingsPage::Device if self.source == Source::Cloud && !self.wifi_online => {
-                vec![connect()]
-            }
-            SettingsPage::Device => self.device.as_ref().map_or_else(Vec::new, |device| {
-                vec![
-                    Row::new("Device name", &device.name, None),
-                    Row::new("Device model", &device.model, None),
-                    Row::new("Current firmware", &device.firmware, None),
-                    Row::new(
-                        "Wi-Fi band",
-                        if device.wifi_band.is_empty() {
-                            String::new()
+            SettingsPage::Device => {
+                if self.source == Source::Cloud
+                    && self.wifi_online
+                    && let Some(device) = &self.device
+                    && matches!(self.account, AccountStatus::Ready | AccountStatus::Saved)
+                {
+                    let value = |text: &str| {
+                        if text.trim().is_empty() {
+                            "Not reported".to_owned()
                         } else {
-                            format!("{} GHz", device.wifi_band)
-                        },
-                        None,
-                    ),
-                    Row::new("Last hardware check-in", &device.last_check_in, None),
-                ]
-            }),
+                            text.to_owned()
+                        }
+                    };
+                    let band = if device.wifi_band.trim().is_empty() {
+                        "Not reported".to_owned()
+                    } else {
+                        format!("{} GHz", device.wifi_band)
+                    };
+                    return vec![
+                        Row::new("Cloud device name", value(&device.name), None),
+                        Row::new("Cloud model", value(&device.model), None),
+                        Row::new("Reported firmware", value(&device.firmware), None),
+                        Row::new("Reported Wi-Fi band", band, None),
+                        Row::new("Last hardware check-in", value(&device.last_check_in), None),
+                    ];
+                }
+                let mut rows = vec![Row::new("Playlist source", self.source.title(), None)];
+                if self.source == Source::Cloud {
+                    let pairing = match self.pairing {
+                        Pairing::Linked => self.pairing_label(),
+                        Pairing::Connecting => "Connecting…",
+                        Pairing::Unavailable => "Unavailable",
+                        _ => "Not paired",
+                    };
+                    rows.push(Row::new("Device pairing", pairing, None));
+                    if !self.wifi_online {
+                        rows.push(connect());
+                    }
+                } else if let Some(seconds) = self.interval() {
+                    rows.push(Row::new("Refresh rate", interval_label(seconds), None));
+                }
+                rows
+            }
         }
     }
 
@@ -393,7 +426,7 @@ impl Trmnl {
             SettingsPage::Pairing => ("Pair with TRMNL", "Device registration"),
             SettingsPage::Special => ("Special functions", "TRMNL Cloud"),
             SettingsPage::ConfirmEmail => ("Send to me", "Confirm"),
-            SettingsPage::Device => ("Device information", "TRMNL account"),
+            SettingsPage::Device => ("Device information", "This device"),
         };
         let (status, empty) = match (self.page, self.source, self.account) {
             (SettingsPage::Pairing, _, _) if self.pairing == Pairing::Linked => (
@@ -441,10 +474,23 @@ impl Trmnl {
             (SettingsPage::Refresh, Source::Custom, _) => {
                 ("Custom server", "The server sets the next refresh time.")
             }
-            (SettingsPage::Device, _, _) if self.device.is_none() => (
+            (SettingsPage::Device, Source::Local | Source::Custom, _) => ("", ""),
+            (SettingsPage::Device, _, AccountStatus::Restricted) => (
+                "Allow Internet in Settings → Apps → TRMNL to sync account details.",
                 "",
-                "Device information is available with optional TRMNL Cloud account sync.",
             ),
+            (SettingsPage::Device, _, AccountStatus::Loading) => {
+                ("Loading TRMNL account details…", "")
+            }
+            (SettingsPage::Device, _, AccountStatus::Failed) => (
+                "Couldn’t load account details. Reopen this page to retry.",
+                "",
+            ),
+            (SettingsPage::Device, _, AccountStatus::Setup) => (
+                "Cloud details need optional account sync. Playlist pairing is separate.",
+                "",
+            ),
+            (SettingsPage::Device, _, AccountStatus::Ready | AccountStatus::Saved) => ("", ""),
             (SettingsPage::Refresh, Source::Cloud, AccountStatus::Setup) => (
                 "Change the interval on TRMNL or enable optional account sync.",
                 "",
@@ -453,6 +499,9 @@ impl Trmnl {
             (_, _, AccountStatus::Saved) => ("Saved", ""),
             (_, _, AccountStatus::Offline) => ("Connect to Wi-Fi to sync with TRMNL.", ""),
             (_, _, AccountStatus::Failed) => ("Couldn’t confirm the change. Try again.", ""),
+            (_, _, AccountStatus::Restricted) => {
+                ("Allow Internet in Settings → Apps → TRMNL to sync.", "")
+            }
             _ => ("", ""),
         };
         let entries = self
@@ -460,8 +509,8 @@ impl Trmnl {
             .into_iter()
             .enumerate()
             .map(|(index, row)| Control {
-                label: row.label.into(),
-                detail: row.detail.into(),
+                label: row.label,
+                detail: row.detail,
                 enabled: row.action.is_some(),
                 action: index as i32 + 1,
                 ..Control::default()

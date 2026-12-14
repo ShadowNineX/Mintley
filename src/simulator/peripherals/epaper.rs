@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use mintley::drivers::display::{
-    FrameUpdate, GRAY_PASSES, HEIGHT, PARTIAL_PASSES, Refresh, RefreshPolicy, WIDTH, gray4,
+    FrameUpdate, GRAY_PASSES, HEIGHT, Refresh, RefreshPolicy, WIDTH, gray4,
 };
 
 use super::preview::FRAME_HEIGHT;
@@ -11,7 +11,7 @@ const FRAME_PIXELS: usize = (WIDTH * FRAME_HEIGHT) as usize;
 const WHITE: u32 = 0x00ff_ffff;
 
 // Nominal FastEPD pass duration. Model the same black/white clean sequence,
-// neutral passes, 3-pass differential and 9-pass grayscale render as the X.
+// neutral passes, 3/8-pass differential and 9-pass grayscale render as the X.
 const PASS: Duration = Duration::from_millis(32);
 const CLEAR_PASSES: u32 = 8;
 
@@ -30,7 +30,7 @@ pub struct VirtualPanel {
     refresh: RefreshPolicy,
     active: Option<Update>,
     render_pending: bool,
-    scene_changed: bool,
+    pending_hint: FrameUpdate,
     preview: bool,
 }
 
@@ -50,17 +50,32 @@ impl VirtualPanel {
             refresh: RefreshPolicy::default(),
             active: None,
             render_pending: false,
-            scene_changed: false,
+            pending_hint: FrameUpdate::Content,
             preview: false,
         }
     }
 
-    pub fn require_full_refresh(&mut self) {
-        self.scene_changed = true;
+    pub fn request(&mut self, update: FrameUpdate) {
+        // Keep the strongest request until the transfer starts. In particular
+        // a status tick cannot cancel a queued slide or selection cleanup.
+        let priority = |hint| match hint {
+            FrameUpdate::Scene | FrameUpdate::Clean | FrameUpdate::Alert => 4,
+            FrameUpdate::Image { .. } => 3,
+            FrameUpdate::Selection | FrameUpdate::Marker => 2,
+            FrameUpdate::EraseIndicator | FrameUpdate::Widgets | FrameUpdate::Text => 1,
+            FrameUpdate::Content | FrameUpdate::Unchanged => 0,
+        };
+        if priority(update) != 0 && priority(update) >= priority(self.pending_hint) {
+            self.pending_hint = update;
+        }
     }
 
     pub fn preview(&mut self, enabled: bool) {
         self.preview = enabled;
+    }
+
+    pub fn busy(&self) -> bool {
+        self.active.is_some() || self.render_pending
     }
 
     pub fn pixels(&self) -> &[u32] {
@@ -84,16 +99,12 @@ impl VirtualPanel {
                     let low = (pair[1] & 255) / 17;
                     *byte = ((high << 4) | low) as u8;
                 }
-                let hint = if std::mem::take(&mut self.scene_changed) {
-                    FrameUpdate::Scene
-                } else {
-                    FrameUpdate::Content
-                };
+                let hint = std::mem::replace(&mut self.pending_hint, FrameUpdate::Content);
                 mode = self
                     .refresh
                     .next(&self.last, &self.packed, hint, self.preview);
-                if mode == Some(Refresh::Partial) {
-                    if gray4::preview(&self.last, &self.packed, &mut self.planes) {
+                if let Some(partial) = mode.filter(|refresh| refresh.partial_passes().is_some()) {
+                    if gray4::transition(&self.last, &self.packed, &mut self.planes, partial) {
                         let (before, after) = self.planes.split_at(self.planes.len() / 2);
                         self.pending.copy_from_slice(screen);
                         for (i, (&a, &b)) in before.iter().zip(after).enumerate() {
@@ -119,7 +130,30 @@ impl VirtualPanel {
                 mode = self.refresh.settle();
             }
             let Some(mode) = mode else { return bar_changed };
-            if mode != Refresh::Partial {
+            if mode == Refresh::Regional {
+                // Preserve the physical result of prior partials outside the
+                // selected rectangles; restore current grayscale inside them.
+                self.pending.copy_from_slice(screen);
+                let mut covered = false;
+                for (y, (target, source)) in self
+                    .pending
+                    .chunks_mut(WIDTH as usize)
+                    .zip(desired.chunks(WIDTH as usize))
+                    .enumerate()
+                {
+                    for range in self.refresh.regions().spans(y) {
+                        let start = range.start.min(target.len());
+                        let end = range.end.min(target.len());
+                        if start < end {
+                            covered = true;
+                            target[start..end].copy_from_slice(&source[start..end]);
+                        }
+                    }
+                }
+                if !covered {
+                    return bar_changed;
+                }
+            } else if mode.partial_passes().is_none() {
                 self.pending.copy_from_slice(desired);
             }
             self.active = Some(Update {
@@ -132,12 +166,15 @@ impl VirtualPanel {
         let update = self.active.as_mut().unwrap();
         let passes = (now.duration_since(update.start).as_millis() / PASS.as_millis()) as u32;
         let phases = match update.mode {
-            Refresh::Partial => 0,
+            Refresh::Partial
+            | Refresh::Marker(_)
+            | Refresh::StrongPartial
+            | Refresh::TextPartial => 0,
             Refresh::FastClear => 2,
-            Refresh::SlowClear => 4,
+            Refresh::SlowClear | Refresh::Regional => 4,
         };
-        let draw = if phases == 0 {
-            u32::from(PARTIAL_PASSES) + 1
+        let draw = if let Some(count) = update.mode.partial_passes() {
+            u32::from(count) + 1
         } else {
             u32::from(GRAY_PASSES) + 2
         };
@@ -151,7 +188,20 @@ impl VirtualPanel {
                 return bar_changed;
             }
             let ink = if phase.is_multiple_of(2) { 0 } else { WHITE };
-            if screen.iter().any(|&pixel| pixel != ink) {
+            if update.mode == Refresh::Regional {
+                let mut changed = false;
+                for (y, row) in screen.chunks_mut(WIDTH as usize).enumerate() {
+                    for range in self.refresh.regions().spans(y) {
+                        let start = range.start.min(row.len());
+                        let end = range.end.min(row.len());
+                        if start < end && row[start..end].iter().any(|&pixel| pixel != ink) {
+                            row[start..end].fill(ink);
+                            changed = true;
+                        }
+                    }
+                }
+                return changed || bar_changed;
+            } else if screen.iter().any(|&pixel| pixel != ink) {
                 screen.fill(ink);
                 return true;
             }

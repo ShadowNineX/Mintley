@@ -1,11 +1,8 @@
 //! Time zone policy shared by the device status bar, apps and shell.
 //! System timestamps and all playlist deadlines are always UTC.
-pub const MIN_EPOCH_MS: u64 = 946_684_800_000;
-pub const MAX_EPOCH_MS: u64 = 4_102_444_800_000;
-
-pub fn valid_time(ms: u64) -> bool {
-    (MIN_EPOCH_MS..MAX_EPOCH_MS).contains(&ms)
-}
+pub use mintley_api::native::clock::{
+    MAX_EPOCH_MS, MIN_EPOCH_MS, TimeFormat, Week, valid_time, week,
+};
 
 /// Swedish summer time starts and ends at 01:00 UTC on the last Sundays
 /// in March and October. Month and day are one-based, Sunday is weekday 0.

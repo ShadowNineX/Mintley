@@ -30,6 +30,16 @@ impl TouchStream {
         !self.suppress && self.contact == Contact::Up
     }
 
+    /// Forget pending taps. An idle sensor might not send another release
+    /// snapshot, so only suppress an actual contact that spans the redraw.
+    pub fn after_confirmation_draw(&mut self) {
+        if self.idle() {
+            *self = Self::default();
+        } else {
+            self.wait_for_release();
+        }
+    }
+
     /// The touch that wakes the board must not also select an action.
     pub fn wait_for_release(&mut self) {
         *self = Self {

@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn text_drives_each_changed_shade_even_after_a_different_waveform() {
+    // Cover every pair of Gray4 values, both nibbles, and every cutoff.
+    for from in 0u8..=15 {
+        for to in 0u8..=15 {
+            let old = [from * 17; 4];
+            let new = [to * 17; 4];
+            for cutoffs in [thresholds(0), thresholds(1), [7, 7]] {
+                let (black, white) = text_transition(&old, &new, cutoffs);
+                assert_eq!(black & white, 0);
+                if from == to {
+                    assert_eq!(black | white, 0);
+                } else {
+                    assert_eq!(black | white, 255);
+                    for (shift, cutoff) in [(7, cutoffs[0]), (6, cutoffs[1])] {
+                        assert_eq!((white >> shift) & 1, u8::from(to > cutoff));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn only_the_status_strip_can_skip_the_idle_cleanup() {
     let last = vec![255; FRAME_BYTES];
     let mut next = last.clone();

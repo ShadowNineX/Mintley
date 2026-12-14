@@ -7,8 +7,10 @@ if [[ ${1:-} == --trmnl-demo ]]; then
     shift
     exec python3 "$here/tools/trmnl-demo.py" "$@"
 fi
-image="$root/target/esp32s3/mintley.bin"
-app_elf="$root/target/esp32s3/mintley.elf"
+output=${MINTLEY_FIRMWARE_OUTPUT:-"$root/target"}
+[[ "$output" == /* ]] || output="$PWD/$output"
+image="$output/esp32s3/mintley.bin"
+app_elf="$output/esp32s3/mintley.elf"
 state=${MINTLEY_ESP_STATE:-$root/.mintley/esp32s3.nvs.bin}
 apps_state="$state.apps"
 emulator=${MINTLEY_ESP_EMULATOR:-esp-emu}
@@ -156,7 +158,9 @@ if ! flock -n 9; then
     exit 1
 fi
 
-flash=$(mktemp "$root/target/esp32s3/run.XXXXXXXX")
+scratch="$root/target/esp32s3"
+mkdir -p -- "$scratch"
+flash=$(mktemp "$scratch/run.XXXXXXXX")
 pending=
 pending_apps=
 trap 'rm -f -- "$flash" "$pending" "$pending_apps"' EXIT

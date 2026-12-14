@@ -76,3 +76,15 @@ class FlashTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "verification failed"):
                 df.install(self.esp, self.original, True)
         self.assertEqual(self.esp.data[df.TABLE:df.NVS], self.original[df.TABLE:df.NVS])
+
+    def test_update_detects_unexpected_changes_outside_app_slot(self):
+        self.esp.data[df.TABLE:df.NVS] = b"T" * df.SECTOR
+        for offset in (df.NVS, df.FILES, df.SIZE - 1):
+            with self.subTest(offset=offset):
+                def corrupt(esp, segments, **kwargs):
+                    FakeFlash.write(esp, segments, **kwargs)
+                    esp.data[offset] ^= 1
+
+                with patch.object(df.esptool, "write_flash", corrupt):
+                    with self.assertRaisesRegex(ValueError, "outside the application slot"):
+                        df.update(self.esp, True)

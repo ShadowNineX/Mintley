@@ -28,7 +28,7 @@ impl Setup {
             .ok()
     }
 
-    pub fn poll(&mut self, board: &mut Board) -> bool {
+    pub fn poll(&mut self, board: &mut Board, panel: &mut super::Panel) -> bool {
         // Exactly one owner of stdin at a time. Stay awake through a session.
         if self.usb.is_none()
             && let Some(worker) = &self.shell
@@ -70,6 +70,15 @@ impl Setup {
                             }
                             self.line.clear();
                             return true;
+                        } else if let Some(count) = line.strip_prefix("~marker-erase ") {
+                            // Volatile panel diagnostic. Never write a setting or redraw here.
+                            if let Ok(passes) = count.parse::<u8>()
+                                && panel.set_marker_erase(passes)
+                            {
+                                println!("MINTLEY X marker erase {passes}");
+                            } else {
+                                println!("MINTLEY X marker erase expected 3..8");
+                            }
                         } else if line == "~flash-mode" {
                             board.flash_requested = true;
                         } else if let Some(command) = line.strip_prefix("~ssh-") {

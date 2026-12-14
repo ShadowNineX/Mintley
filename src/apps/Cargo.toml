@@ -1,0 +1,19 @@
+[package]
+name = "mintley-apps"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "mod.rs"
+
+[features]
+ui = []
+
+[dependencies]
+mintley-clock = { path = "clock" }
+mintley-api = { path = "../api", features = ["native"] }
+embedded-graphics = "0.8.2"
+png = "0.18.1"
+serde_json = "1.0.157"
+tinybmp = "0.7.0"

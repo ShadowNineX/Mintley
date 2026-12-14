@@ -1,5 +1,6 @@
 mod desktop;
 mod emulator;
+mod enrollment;
 #[cfg(test)]
 #[path = "../../tests/simulator/guest.rs"]
 mod guest_test;
@@ -14,7 +15,8 @@ mod windows;
 
 use std::{error::Error, ffi::OsString, fs::File, io::Read, path::PathBuf};
 
-use mintley::os::apps::{MAX_MODULE_BYTES, UserAppId};
+use mintley::os::apps::UserAppId;
+use mintley::os::package::MAX_PACKAGE_BYTES;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -40,10 +42,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or("--install-app requires a valid app ID and file (ID=FILE.wasm)")?;
             let mut image = Vec::new();
             File::open(path)?
-                .take((MAX_MODULE_BYTES + 1) as u64)
+                .take((MAX_PACKAGE_BYTES + 1) as u64)
                 .read_to_end(&mut image)?;
-            if image.is_empty() || image.len() > MAX_MODULE_BYTES {
-                return Err(format!("App must be between 1 and {MAX_MODULE_BYTES} bytes").into());
+            if image.is_empty() || image.len() > MAX_PACKAGE_BYTES {
+                return Err(format!("App must be between 1 and {MAX_PACKAGE_BYTES} bytes").into());
             }
             installs.push((id, image));
         }

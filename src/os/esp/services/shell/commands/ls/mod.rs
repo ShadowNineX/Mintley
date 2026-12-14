@@ -119,7 +119,9 @@ impl Entry {
     }
 
     fn executable(&self) -> bool {
-        self.dir || self.path.starts_with("/bin/") || self.path.starts_with("/usr/bin/")
+        self.dir
+            || (!self.path.eq_ignore_ascii_case("/usr/bin/clock")
+                && (self.path.starts_with("/bin/") || self.path.starts_with("/usr/bin/")))
     }
 }
 

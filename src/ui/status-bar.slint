@@ -37,6 +37,7 @@ export component StatusBar inherits Rectangle {
     in property <string> clock;
     in property <int> battery: -1;
     in property <int> wifi-bars;
+    in property <bool> standby;
     property <length> edge-padding: 32px;
     property <length> indicator-gap: 28px;
     height: 68px;
@@ -52,7 +53,24 @@ export component StatusBar inherits Rectangle {
         vertical-alignment: center;
     }
 
-    WifiSignal {
+    if root.standby : Rectangle {
+        x: signal.x - root.indicator-gap - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: black;
+        Rectangle {
+            x: 10px;
+            y: -3px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: white;
+        }
+    }
+
+    signal := WifiSignal {
         x: battery-icon.x - self.width - root.indicator-gap;
         y: (parent.height - self.height) / 2;
         bars: root.wifi-bars;

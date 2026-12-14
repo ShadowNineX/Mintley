@@ -1,6 +1,6 @@
 //! A single committed NVS value keeps the radio, SSID and password together.
 //! SSIDs and passphrases are byte strings, including UTF-8 keyboard input.
-use crate::os::preferences::Record;
+use crate::preferences::Record;
 
 #[derive(PartialEq, Eq)]
 pub struct Profile(Vec<u8>);

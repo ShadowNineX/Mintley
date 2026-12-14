@@ -1,4 +1,4 @@
-import { Ink, TouchFooter, Navigation } from "theme.slint";
+import { Ink, TouchFooter } from "theme.slint";
 import { Card } from "home.slint";
 
 export struct AppTile {
@@ -19,7 +19,7 @@ export component AppsScreen inherits Rectangle {
     property <length> margin: 132px;
     property <length> gutter: 32px;
     property <length> tile-width: (self.width - 2 * margin - 2 * gutter) / 3;
-    property <length> tile-height: 328px;
+    property <length> tile-height: 350px;
 
     background: white;
 
@@ -70,24 +70,16 @@ export component AppsScreen inherits Rectangle {
 
     Text {
         x: root.margin;
-        y: 1197px;
+        y: 1222px;
         width: root.width - 2 * root.margin;
         text: root.can-remove ? "Hold center for Home · Hold right to remove" : "Hold center for Home";
         font-size: 32px;
         color: Ink.secondary;
         horizontal-alignment: center;
     }
-    Rectangle {
-        x: root.margin;
-        visible: !Navigation.hidden;
-        y: 1251px;
-        width: parent.width - 2 * root.margin;
-        height: 3px;
-        background: Ink.rule;
-    }
     TouchFooter {
-        y: 1264px;
-        height: parent.height - self.y;
+        y: parent.height - self.height;
+        inset: root.margin;
         zones: [
             { label: "Previous", enabled: true },
             { label: "Open", enabled: root.can-open },

@@ -1,4 +1,4 @@
-import { Ink, TouchFooter, Navigation } from "theme.slint";
+import { Ink, TouchFooter, FocusMarker } from "theme.slint";
 
 export struct Control {
     label: string,
@@ -21,8 +21,9 @@ export component ControlButton inherits Rectangle {
     border-radius: root.list-row ? 0px : 6px;
     border-width: root.list-row ? 0px : root.highlighted || root.control.detail == "Current" ? 4px : 2px;
     border-color: root.control.detail == "Current" ? Ink.strong : Ink.rule;
-    background: root.highlighted && root.control.enabled
-        ? (root.list-row ? #dddddd : Ink.strong) : white;
+    // List rows only read focus in the marker. Reading it in the row
+    // background or text invalidates the entire list on every tap.
+    background: !root.list-row && root.highlighted && root.control.enabled ? Ink.strong : white;
     accessible-role: button;
     accessible-label: root.control.label;
     accessible-description: root.control.detail;
@@ -38,7 +39,7 @@ export component ControlButton inherits Rectangle {
         font-size: root.category ? 48px : root.list-row ? 43px : 37px;
         font-weight: 700;
         color: !root.control.enabled ? Ink.disabled :
-            root.highlighted && !root.list-row ? white : Ink.strong;
+            !root.list-row && root.highlighted ? white : Ink.strong;
         horizontal-alignment: root.list-row ? left : center;
         vertical-alignment: center;
         overflow: elide;
@@ -55,12 +56,10 @@ export component ControlButton inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if root.list-row && root.highlighted && root.control.enabled : Rectangle {
+    if root.list-row : FocusMarker {
+        active: root.highlighted && root.control.enabled;
         x: 0px;
-        y: 0px;
-        width: 10px;
-        height: parent.height - 2px;
-        background: Ink.strong;
+        y: root.category && root.control.detail != "" ? 24px : (parent.height - self.height) / 2;
     }
     if root.control.toggle : Rectangle {
         x: parent.width - self.width - 32px;
@@ -108,7 +107,7 @@ export component WirelessScreen inherits Rectangle {
     Text {
         x: 132px;
         y: 92px;
-        width: parent.width - 264px;
+        width: parent.width - (root.menu-visible ? 664px : 264px);
         text: root.screen-title;
         font-size: 63px;
         font-weight: 700;
@@ -116,9 +115,10 @@ export component WirelessScreen inherits Rectangle {
         overflow: elide;
     }
     Text {
-        x: 132px;
-        y: 175px;
-        width: parent.width - 264px;
+        x: root.menu-visible ? parent.width - 532px : 132px;
+        y: root.menu-visible ? 113px : 175px;
+        width: root.menu-visible ? 400px : parent.width - 264px;
+        horizontal-alignment: root.menu-visible ? right : left;
         text: root.status;
         font-size: 39px;
         color: Ink.secondary;
@@ -136,12 +136,12 @@ export component WirelessScreen inherits Rectangle {
         x: 132px;
         y: root.menu-visible ? 221px : 287px;
         width: parent.width - 264px;
-        height: root.menu-visible ? 970px : 900px;
+        height: root.menu-visible ? 1030px : 900px;
         alignment: start;
         spacing: 0px;
 
         for control in root.controls : ControlButton {
-            height: root.menu-visible ? (root.controls.length > 6 ? 138px : 156px) : root.controls.length > 4 ? 60px : 76px;
+            height: root.menu-visible ? (root.controls.length > 6 ? 146px : 166px) : root.controls.length > 4 ? 60px : 76px;
             control: control;
             list-row: true;
             category: root.menu-visible;
@@ -193,14 +193,14 @@ export component WirelessScreen inherits Rectangle {
         width: parent.width - 264px;
         height: 883px;
         accessible-role: groupbox;
-        accessible-label: "Wi-Fi password keyboard";
+        accessible-label: root.label == "" ? "Wi-Fi password keyboard" : root.label + " keyboard";
         accessible-description: root.keyboard-description;
 
         Text {
             x: 0px;
             y: 0px;
             width: parent.width;
-            text: "Wi-Fi password";
+            text: root.label == "" ? "Wi-Fi password" : root.label;
             font-size: 39px;
             font-weight: 700;
             color: Ink.strong;
@@ -240,27 +240,18 @@ export component WirelessScreen inherits Rectangle {
 
     if !root.menu-visible : Text {
         x: 132px;
-        y: 1193px;
+        y: 1222px;
         width: parent.width - 264px;
         text: root.keyboard-visible
             ? "Swipe the black strip left for the row above, right for the row below. Hold left to delete."
-            : root.page-label != "" ? "Swipe to change pages. Hold center to go back."
+            : root.page-label != "" ? "Swipe or move past a result edge to change pages. Hold center to go back."
             : "Hold center to go back.";
         horizontal-alignment: center;
         font-size: 34px;
         color: Ink.secondary;
     }
-    Rectangle {
-        x: 132px;
-        visible: !Navigation.hidden;
-        y: 1251px;
-        width: parent.width - 264px;
-        height: 3px;
-        background: Ink.rule;
-    }
     TouchFooter {
-        y: 1264px;
-        height: parent.height - self.y;
+        y: parent.height - self.height;
         label-size: 39px;
         zones: [
             { label: "Previous", enabled: true },

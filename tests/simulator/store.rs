@@ -25,8 +25,46 @@ impl Drop for TestDir {
         let _ = fs::remove_file(self.state());
         let _ = fs::remove_file(suffixed(&self.state(), ".lock"));
         let _ = fs::remove_file(suffixed(&self.state(), ".hide-nav"));
+        let _ = fs::remove_file(suffixed(&self.state(), ".clock-12h"));
+        let _ = fs::remove_file(suffixed(&self.state(), ".alarms"));
         let _ = fs::remove_dir(&self.0);
     }
+}
+
+#[test]
+fn time_format_survives_reopen_independently_of_navigation() {
+    let dir = TestDir::new();
+    let store = Store::open(dir.state()).unwrap();
+    assert!(!store.twelve_hour());
+    store.save_twelve_hour(true).unwrap();
+    store.save_navigation(true).unwrap();
+    drop(store);
+    let store = Store::open(dir.state()).unwrap();
+    assert!(store.twelve_hour());
+    assert!(store.navigation_hidden());
+    store.save_twelve_hour(false).unwrap();
+    assert!(!store.twelve_hour());
+    assert!(store.navigation_hidden());
+}
+
+#[test]
+fn clock_settings_survive_reopen_and_ignore_corrupt_files() {
+    let dir = TestDir::new();
+    let state = mintley::apps::clock::State::parse(
+        &mintley::apps::clock::State::default()
+            .encode_text()
+            .replacen("1,0,", "1,1,", 1),
+    )
+    .unwrap();
+    let store = Store::open(dir.state()).unwrap();
+    assert_eq!(store.clock_state(), mintley::apps::clock::State::default());
+    store.save_clock(state).unwrap();
+    store.save_clock(state).unwrap();
+    drop(store);
+    let store = Store::open(dir.state()).unwrap();
+    assert_eq!(store.clock_state(), state);
+    fs::write(suffixed(&dir.state(), ".alarms"), [b'x'; 200]).unwrap();
+    assert_eq!(store.clock_state(), mintley::apps::clock::State::default());
 }
 
 #[test]

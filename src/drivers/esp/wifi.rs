@@ -1,15 +1,22 @@
 use std::{
-    ffi::c_void,
+    ffi::{CStr, c_void},
     net::Ipv4Addr,
     ptr,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+    },
 };
 
 use esp_idf_sys::{self as sys, EspError};
+use mintley::api::native::{
+    hostname::Hostname,
+    radio::{Phase, Radio as Kind, Report},
+};
 
-use super::Hex;
 #[cfg(feature = "trmnl-x")]
 use crate::drivers::modem;
+use crate::reports;
 
 const MAX_SCAN_RESULTS: usize = 32;
 const MAX_RETRIES: u32 = 5;
@@ -19,6 +26,27 @@ const GOT_IP: i32 = sys::ip_event_t_IP_EVENT_STA_GOT_IP as i32;
 
 static WANTED: AtomicBool = AtomicBool::new(false);
 static ONLINE: AtomicBool = AtomicBool::new(false);
+type HostnameBytes = [u8; Hostname::MAX_BYTES + 1];
+static HOSTNAME: Mutex<Option<HostnameBytes>> = Mutex::new(None);
+
+/// Keep the desired DHCP hostname for the next association without disrupting
+/// an active link. The board and emulator apply it through their chosen radio.
+pub fn set_hostname(hostname: &str) {
+    if Hostname::is_wifi_label(hostname) {
+        let mut bytes = [0; Hostname::MAX_BYTES + 1];
+        bytes[..hostname.len()].copy_from_slice(hostname.as_bytes());
+        *HOSTNAME.lock().unwrap() = Some(bytes);
+    }
+}
+
+fn with_hostname<T>(use_name: impl FnOnce(&CStr) -> T) -> T {
+    let configured = *HOSTNAME.lock().unwrap();
+    let hostname = configured
+        .as_ref()
+        .and_then(|bytes| CStr::from_bytes_until_nul(bytes).ok())
+        .unwrap_or(c"mintley");
+    use_name(hostname)
+}
 
 /// Requests on either radio must finish before the board can power it down.
 pub(crate) static TRANSFERS: std::sync::RwLock<()> = std::sync::RwLock::new(());
@@ -34,6 +62,11 @@ pub fn online() -> bool {
         return true;
     }
     ONLINE.load(SeqCst)
+}
+
+#[cfg(feature = "trmnl-x")]
+pub(crate) fn connecting() -> bool {
+    (JOINING.load(SeqCst) && !leaving_c5()) || (WANTED.load(SeqCst) && !ONLINE.load(SeqCst))
 }
 
 pub fn rssi() -> Option<i8> {
@@ -147,8 +180,13 @@ pub fn power_off() -> Result<(), EspError> {
 }
 
 #[cfg(feature = "trmnl-x")]
+pub(crate) fn suspend_busy() -> bool {
+    SCANNING.load(SeqCst) || JOINING.load(SeqCst) || leaving_c5()
+}
+
+#[cfg(feature = "trmnl-x")]
 pub fn prepare_sleep() -> Result<(), EspError> {
-    if SCANNING.load(SeqCst) || JOINING.load(SeqCst) || leaving_c5() {
+    if suspend_busy() {
         return Err(modem::busy());
     }
     modem::prepare_sleep()?;
@@ -225,8 +263,8 @@ pub fn scan() -> Result<(), EspError> {
     if SCANNING.swap(true, SeqCst) {
         return Ok(());
     }
-    crate::report!("MINTLEY RADIO WIFI RESET");
-    crate::report!("MINTLEY RADIO WIFI STATE scanning");
+    reports::radio(Report::Reset(Kind::Wifi));
+    reports::status(Kind::Wifi, Phase::Scanning, "");
     #[cfg(feature = "trmnl-x")]
     {
         let connected = modem::online();
@@ -235,7 +273,7 @@ pub fn scan() -> Result<(), EspError> {
                 report_scan_complete();
                 SCANNING.store(false, SeqCst);
             } else if connected || start_s3().and_then(|_| scan_s3()).is_err() {
-                crate::report!("MINTLEY RADIO WIFI STATE error Scan failed");
+                reports::status(Kind::Wifi, Phase::Error, "Scan failed");
                 SCANNING.store(false, SeqCst);
             }
         });
@@ -276,10 +314,11 @@ fn worker(task: impl FnOnce() + Send + 'static) -> Result<(), EspError> {
 fn join_c5(command: Vec<u8>) -> Result<(), EspError> {
     stop_s3()?;
     JOINING.store(true, SeqCst);
-    crate::report!("MINTLEY RADIO WIFI STATE connecting");
+    reports::status(Kind::Wifi, Phase::Connecting, "");
     let result = worker(move || {
-        if modem::join(command).is_err() && !leaving_c5() {
-            crate::report!("MINTLEY RADIO WIFI STATE error Connection failed");
+        let result = with_hostname(|name| modem::join(command, name.to_str().unwrap_or("mintley")));
+        if result.is_err() && !leaving_c5() {
+            reports::status(Kind::Wifi, Phase::Error, "Connection failed");
         }
         JOINING.store(false, SeqCst);
     });
@@ -347,12 +386,31 @@ pub fn connect(ssid: &[u8], password: &[u8], prefer_c5: bool) -> Result<bool, Es
 fn join_s3() -> Result<(), EspError> {
     RETRIES.store(0, SeqCst);
     WANTED.store(true, SeqCst);
-    crate::report!("MINTLEY RADIO WIFI STATE connecting");
-    let result = EspError::convert(unsafe { sys::esp_wifi_connect() });
+    reports::status(Kind::Wifi, Phase::Connecting, "");
+    let result = associate_s3();
     if result.is_err() {
         WANTED.store(false, SeqCst);
     }
     result
+}
+
+fn associate_s3() -> Result<(), EspError> {
+    // The default station lives until reboot. ESP-NETIF copies the name.
+    unsafe {
+        let station = sys::esp_netif_get_handle_from_ifkey(c"WIFI_STA_DEF".as_ptr());
+        if station.is_null() {
+            eprintln!("Wi-Fi station interface unavailable for setting its hostname.");
+        } else {
+            with_hostname(|name| {
+                if let Err(error) =
+                    EspError::convert(sys::esp_netif_set_hostname(station, name.as_ptr()))
+                {
+                    eprintln!("Could not set the Wi-Fi station hostname ({error}).");
+                }
+            });
+        }
+        EspError::convert(sys::esp_wifi_connect())
+    }
 }
 
 pub fn disconnect() -> Result<(), EspError> {
@@ -372,7 +430,7 @@ pub fn disconnect() -> Result<(), EspError> {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 if modem::disconnect().is_err() {
-                    crate::report!("MINTLEY RADIO WIFI STATE error Disconnect failed");
+                    reports::status(Kind::Wifi, Phase::Error, "Disconnect failed");
                 }
                 LEAVING.store(false, SeqCst);
             });
@@ -388,7 +446,7 @@ pub fn disconnect() -> Result<(), EspError> {
         ONLINE.store(false, SeqCst);
         #[cfg(feature = "trmnl-x")]
         stop_s3()?;
-        crate::report!("MINTLEY RADIO WIFI STATE idle");
+        reports::status(Kind::Wifi, Phase::Idle, "");
         Ok(())
     } else {
         WANTED.store(was_wanted, SeqCst);
@@ -419,8 +477,8 @@ unsafe extern "C" fn event(
             RETRIES.store(0, SeqCst);
             ONLINE.store(true, SeqCst);
             let address = Ipv4Addr::from(event.ip_info.ip.addr.to_ne_bytes());
-            crate::report!("MINTLEY WIFI ONLINE {address}");
-            crate::report!("MINTLEY RADIO WIFI STATE connected {address}");
+            crate::emulator_log!("MINTLEY WIFI ONLINE {address}");
+            reports::status(Kind::Wifi, Phase::Connected, address.to_string());
         }
     }
 }
@@ -430,13 +488,13 @@ fn reconnect() {
     if !WANTED.load(SeqCst) {
         return;
     }
-    if RETRIES.fetch_add(1, SeqCst) < MAX_RETRIES && unsafe { sys::esp_wifi_connect() } == 0 {
-        crate::report!("MINTLEY RADIO WIFI STATE connecting Reconnecting");
+    if RETRIES.fetch_add(1, SeqCst) < MAX_RETRIES && associate_s3().is_ok() {
+        reports::status(Kind::Wifi, Phase::Connecting, "Reconnecting");
         return;
     }
     WANTED.store(false, SeqCst);
-    crate::report!("MINTLEY WIFI DISCONNECTED");
-    crate::report!("MINTLEY RADIO WIFI STATE error Connection failed");
+    crate::emulator_log!("MINTLEY WIFI DISCONNECTED");
+    reports::status(Kind::Wifi, Phase::Error, "Connection failed");
 }
 
 fn report_scan(succeeded: bool) {
@@ -456,7 +514,7 @@ fn report_scan(succeeded: bool) {
     };
     let Some(records) = result else {
         unsafe { sys::esp_wifi_clear_ap_list() };
-        crate::report!("MINTLEY RADIO WIFI STATE error Scan failed");
+        reports::status(Kind::Wifi, Phase::Error, "Scan failed");
         SCANNING.store(false, SeqCst);
         return;
     };
@@ -466,13 +524,9 @@ fn report_scan(succeeded: bool) {
             .iter()
             .position(|&byte| byte == 0)
             .unwrap_or(ssid.len());
-        if length != 0 {
-            let protected = u8::from(record.authmode != sys::wifi_auth_mode_t_WIFI_AUTH_OPEN);
-            crate::report!(
-                "MINTLEY RADIO WIFI ITEM {} {} {protected}",
-                Hex(&ssid[..length]),
-                record.rssi
-            );
+        let protected = record.authmode != sys::wifi_auth_mode_t_WIFI_AUTH_OPEN;
+        if let Some(report) = Report::wifi_entry(&ssid[..length], record.rssi, protected) {
+            reports::radio(report);
         }
     }
     report_scan_complete();
@@ -480,6 +534,10 @@ fn report_scan(succeeded: bool) {
 }
 
 fn report_scan_complete() {
-    let state = if online() { "connected" } else { "ready" };
-    crate::report!("MINTLEY RADIO WIFI STATE {state}");
+    let phase = if online() {
+        Phase::Connected
+    } else {
+        Phase::Ready
+    };
+    reports::status(Kind::Wifi, phase, "");
 }

@@ -1,6 +1,6 @@
 use super::Settings;
-use crate::os::resources::Capacity;
-use crate::ui::{SettingsView, Usage};
+use crate::views::{SettingsView, Usage};
+use mintley_api::native::resources::Capacity;
 
 fn size(bytes: u64) -> String {
     const KIB: u64 = 1024;
@@ -29,9 +29,9 @@ fn usage(Capacity { free, total }: Capacity) -> Usage {
         format!("{percent}% used")
     };
     Usage {
-        amount: format!("{} used of {}", size(used), size(total)).into(),
-        remaining: format!("{} available", size(free)).into(),
-        percent: label.into(),
+        amount: format!("{} used of {}", size(used), size(total)),
+        remaining: format!("{} available", size(free)),
+        percent: label,
         fraction: used as f32 / total as f32,
     }
 }
@@ -48,7 +48,7 @@ impl Settings {
         format!("{}, {}", disk.percent, disk.remaining)
     }
 
-    pub(crate) fn storage_view(&self) -> SettingsView {
+    pub fn storage_view(&self) -> SettingsView {
         let snapshot = self.resources.unwrap_or_default();
         SettingsView {
             title: "Storage & memory".into(),

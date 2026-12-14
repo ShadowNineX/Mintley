@@ -1,8 +1,8 @@
 //! An enabled radio starts on demand. Off blocks every entry point, including
 //! console shortcuts. The device owns the switches, even under emulation.
-use super::{Kind, Radio, ble, wifi};
+use super::{Kind, Radio, ble, reports, wifi};
 use crate::os::services::ssh;
-use mintley::os::filesystem;
+use mintley::os::{filesystem, radio::Report};
 use std::{
     fs,
     io::{self, Read},
@@ -55,12 +55,11 @@ impl Radio {
     }
 
     pub(super) fn report_power(&self, kind: Kind, notice: &str) {
-        let (tag, off) = match kind {
-            Kind::Wifi => ("WIFI", self.wifi_off),
-            Kind::Ble => ("BLE", self.ble_off),
+        let off = match kind {
+            Kind::Wifi => self.wifi_off,
+            Kind::Ble => self.ble_off,
         };
-        let state = if off { "off" } else { "on" };
-        crate::report!("MINTLEY RADIO {tag} POWER {state} {notice}");
+        reports::radio(Report::Power(kind, !off, notice.into()));
     }
 
     pub(super) fn set_power(&mut self, kind: Kind, on: bool) {

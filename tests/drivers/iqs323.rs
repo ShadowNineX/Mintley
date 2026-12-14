@@ -177,6 +177,32 @@ fn no_sample_advances_hold_and_pending_tap_but_does_not_release() {
 }
 
 #[test]
+fn confirmation_discards_pending_and_held_taps_but_accepts_the_first_new_one() {
+    use crate::os::touch::Zone;
+    let up = Some(sample(0, 0));
+    let center = Some(sample(2, 1024));
+    for held in [false, true] {
+        let mut stream = TouchStream::default();
+        stream.sample(0, center);
+        if !held {
+            stream.sample(40, up);
+        }
+        stream.after_confirmation_draw();
+        assert_eq!(stream.idle(), !held);
+        if held {
+            assert_eq!(stream.sample(90, up), [None; 2]);
+        }
+        assert_eq!(stream.sample(550, None), [None; 2]);
+        stream.sample(600, center);
+        stream.sample(650, up);
+        assert_eq!(
+            stream.sample(1100, None)[0],
+            Some(Gesture::Tap(Zone::Center))
+        );
+    }
+}
+
+#[test]
 fn wake_contact_cannot_open_an_app_and_recovery_waits_for_release() {
     let mut stream = TouchStream::default();
     stream.wait_for_release();

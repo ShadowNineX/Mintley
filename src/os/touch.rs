@@ -1,48 +1,13 @@
 mod chord;
 
 use chord::Target;
-pub use chord::{Chord, ChordGesture};
+pub use mintley_api::native::touch::{Chord, ChordGesture, Gesture, Zone};
 
 const DOUBLE_TAP_MS: u64 = 300;
 const FLICK_MS: u64 = 250;
 const HOLD_MS: u64 = 600;
 /// Maximum time for additional contacts to join a press as a chord.
 pub const CHORD_JOIN_MS: u64 = 80;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum Zone {
-    Left,
-    Center,
-    Right,
-}
-
-impl Zone {
-    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
-
-    pub fn at(x: u32, width: u32) -> Option<Self> {
-        if x >= width {
-            return None;
-        }
-        Some(Self::ALL[(u64::from(x) * 3 / u64::from(width)) as usize])
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Gesture {
-    Tap(Zone),
-    DoubleTap(Zone),
-    Hold(Zone),
-    Chord(Chord, ChordGesture),
-    SwipeLeft,
-    SwipeRight,
-    SwipeLeftTwoZones,
-    SwipeRightTwoZones,
-    SwipeLeftThreeZones,
-    SwipeRightThreeZones,
-    FlickLeft,
-    FlickRight,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Contact {

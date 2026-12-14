@@ -29,7 +29,15 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
         .map_err(|error| io::Error::other(error.to_string()))?;
     let mut session = Session::default();
     if let Target::Native(device) = &target {
+        session.hostname_saved(device.storage().hostname());
         session.set_navigation_hidden(device.storage().navigation_hidden());
+        session.set_twelve_hour(device.storage().twelve_hour());
+        session.set_available(false);
+        session.home_layout(device.storage().home_layout());
+        session.restore_clock(device.storage().clock_state());
+        session.startup(device.storage().startup().0);
+        let effect = session.boot();
+        target.apply(&mut session, now_ms()?, effect)?;
     }
     let mut burst = NavigationBurst::default();
     let mut last_gesture = None;
@@ -52,13 +60,16 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
     let keyboard = Keyboard::default();
     window.set_input_callback(Box::new(keyboard.clone()));
     window.set_target_fps(60);
+    let mut drawing_confirmation = false;
 
     'window: while window.is_open() {
         let size = window.get_size();
         let elapsed = monotonic_start.elapsed();
         let now = now_ms()?;
         target.poll(&mut session, now, elapsed)?;
-        let focused = window.is_active();
+        // Discard input captured while a confirmation is still in the virtual
+        // panel's queue. Navigation elsewhere should stay responsive.
+        let focused = window.is_active() && !(drawing_confirmation && display_driver.busy());
         let ms = elapsed.as_millis() as u64;
         for gesture in touchbar.poll(
             &window,
@@ -87,7 +98,8 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
                 break 'window;
             }
         }
-        keyboard.set_typing(session.typing());
+        target.save_clock(&mut session);
+        keyboard.set_typing(session.typing() || session.editing_alarm());
         let new_title = target.title(last_gesture, session.is_asleep());
         if new_title != title {
             window.set_title(&new_title);
@@ -98,16 +110,22 @@ pub fn run(mut target: Target) -> Result<(), Box<dyn Error>> {
         display_driver.preview(
             matches!(response, Response::Wait | Response::Preview) && session.navigating(),
         );
+        let indicator_changed = panel.standby(&mut display_driver, session.is_asleep())?;
+        // Sample before next_frame marks the prompt as shown, as on the X.
+        let confirmation = session.requires_fresh_input();
         let frame = if response == Response::Wait {
             None
         } else {
             session.next_frame(elapsed)
         };
         let changed = match frame {
-            Some(frame) => panel.present_frame(&mut display_driver, frame)?,
-            None => panel.present(&mut display_driver, None, false)?,
+            Some(frame) => {
+                drawing_confirmation = confirmation;
+                panel.present_frame(&mut display_driver, frame)?
+            }
+            None => panel.present(&mut display_driver, None, display::FrameUpdate::Unchanged)?,
         };
-        if size.0 > 0 && size.1 > 0 && (changed || presented_size != size) {
+        if size.0 > 0 && size.1 > 0 && (indicator_changed || changed || presented_size != size) {
             window.update_with_buffer(
                 display_driver.pixels(),
                 display::WIDTH as usize,

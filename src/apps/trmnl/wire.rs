@@ -1,49 +1,54 @@
-use crate::os::display::Rotation;
+use mintley_api::native::display::Rotation;
+pub use mintley_api::native::trmnl::Source;
 
-use crate::apps::trmnl::{MAX_IMAGE_BYTES, account::DeviceInfo, setup};
+use crate::trmnl::{
+    Frame, MAX_IMAGE_BYTES, PlayerCommand, PlayerUpdate, account::DeviceInfo, setup,
+    special::Special,
+};
 
 pub const CHUNK_BYTES: usize = 128;
-pub const OPEN: &str = "^o\n";
-pub const RESUME: &str = "^resume\n";
-pub const NEXT: &str = "^n\n";
-pub const CLOSE: &str = "^c\n";
-pub const READ_SETTINGS: &str = "^i\n";
 pub const PLAYLIST_DIRECTORY: &str = "/home/trmnl";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Source {
-    #[default]
-    Local,
-    Cloud,
-    Custom,
+pub fn encode_command(command: PlayerCommand) -> String {
+    use PlayerCommand::*;
+    match command {
+        Open => "^o\n".into(),
+        Resume => "^resume\n".into(),
+        Next => "^n\n".into(),
+        Close => "^c\n".into(),
+        ReadSettings => "^i\n".into(),
+        PauseForSettings => "^c\n^i\n".into(),
+        Interval(seconds) => format!("^interval {seconds}\n"),
+        Source(source) => format!("^source {}\n", source.code()),
+        Fullscreen(enabled) => format!("^fullscreen {}\n", u8::from(enabled)),
+        Background(enabled) => format!("^background {}\n", u8::from(enabled)),
+        Rotate(rotation) => format!("^rotate {}\n", rotation.degrees()),
+        Identity => "^identity\n".into(),
+        Pair => "^pair\n".into(),
+        Special(action) => format!("^special {}\n", action.header().1.to_string_lossy()),
+    }
 }
 
-impl Source {
-    pub const ALL: [Self; 3] = [Self::Local, Self::Cloud, Self::Custom];
-
-    pub const fn requires_wifi(self) -> bool {
-        !matches!(self, Self::Local)
-    }
-
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Cloud => "cloud",
-            Self::Custom => "custom",
-        }
-    }
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Local => "Local playlist",
-            Self::Cloud => "TRMNL Cloud",
-            Self::Custom => "Custom server",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|source| source.code() == value)
-    }
+/// Parse one serial action after removing the prefix and splitting its arguments.
+pub fn decode_command(operation: &str, args: &str) -> Option<PlayerCommand> {
+    Some(match (operation, args) {
+        ("o", "") => PlayerCommand::Open,
+        ("resume", "") => PlayerCommand::Resume,
+        ("n", "") => PlayerCommand::Next,
+        ("c", "") => PlayerCommand::Close,
+        ("i", "") => PlayerCommand::ReadSettings,
+        ("interval", seconds) => PlayerCommand::Interval(seconds.parse().ok()?),
+        ("source", mode) => PlayerCommand::Source(Source::parse(mode)?),
+        ("fullscreen", "1") => PlayerCommand::Fullscreen(true),
+        ("fullscreen", "0") => PlayerCommand::Fullscreen(false),
+        ("background", "1") => PlayerCommand::Background(true),
+        ("background", "0") => PlayerCommand::Background(false),
+        ("rotate", value) => PlayerCommand::Rotate(Rotation::from_degrees(value.parse().ok()?)?),
+        ("identity", "") => PlayerCommand::Identity,
+        ("pair", "") => PlayerCommand::Pair,
+        ("special", name) => PlayerCommand::Special(Special::parse(name)?),
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +59,7 @@ pub enum AccountStatus {
     Ready,
     Saved,
     Offline,
+    Restricted,
     Failed,
 }
 
@@ -65,6 +71,7 @@ impl AccountStatus {
             Self::Ready => "ready",
             Self::Saved => "saved",
             Self::Offline => "offline",
+            Self::Restricted => "restricted",
             Self::Failed => "failed",
         }
     }
@@ -160,36 +167,81 @@ impl Pairing {
     }
 }
 
-pub enum Report {
-    State(Status),
+struct Incoming {
+    length: usize,
+    bytes: Vec<u8>,
+}
+
+/// Read application updates from one TRMNL serial stream.
+#[derive(Default)]
+pub struct Reader {
+    incoming: Option<Incoming>,
+    source: Source,
+}
+
+impl Reader {
+    /// Return a complete update. Image fragments and unrecognized lines return `None`.
+    pub fn feed(&mut self, line: &str) -> Option<PlayerUpdate> {
+        match Packet::decode(line)? {
+            Packet::InvalidImage => {
+                self.incoming = None;
+                None
+            }
+            Packet::Image(length) => {
+                let mut bytes = Vec::new();
+                self.incoming = bytes
+                    .try_reserve_exact(length)
+                    .ok()
+                    .map(|()| Incoming { length, bytes });
+                None
+            }
+            Packet::Data(chunk) => {
+                if let Some(incoming) = &mut self.incoming {
+                    if chunk.len() <= incoming.length - incoming.bytes.len() {
+                        incoming.bytes.extend_from_slice(&chunk);
+                    } else {
+                        self.incoming = None;
+                    }
+                }
+                None
+            }
+            Packet::End => Some(
+                self.incoming
+                    .take()
+                    .filter(|data| data.bytes.len() == data.length)
+                    .and_then(|data| Frame::decode(&data.bytes).ok())
+                    .map_or(PlayerUpdate::State(Status::Invalid), PlayerUpdate::Frame),
+            ),
+            Packet::Update(update) => {
+                if let PlayerUpdate::Preferences { source, .. } = update
+                    && self.source != source
+                {
+                    self.source = source;
+                    self.incoming = None;
+                }
+                Some(update)
+            }
+        }
+    }
+}
+
+enum Packet {
+    Update(PlayerUpdate),
+    InvalidImage,
     Image(usize),
     Data(Vec<u8>),
     End,
-    Background(bool),
-    ImageRotation(Rotation),
-    Pairing {
-        state: Pairing,
-        mac: Option<String>,
-        friendly_id: Option<String>,
-    },
-    Account(AccountStatus),
-    Device(DeviceInfo),
-    Preferences {
-        source: Source,
-        seconds: u32,
-        fullscreen: bool,
-    },
 }
 
-impl Report {
-    pub fn decode(line: &str) -> Option<Self> {
+impl Packet {
+    fn decode(line: &str) -> Option<Self> {
         let body = line.trim().strip_prefix("MINTLEY TRMNL ")?;
         if body == "END" {
             return Some(Self::End);
         }
-        let (kind, value) = body.split_once(' ')?;
-        match kind {
-            "STATE" => Some(Self::State(match value {
+        let (kind, value) = body.split_once(' ').unwrap_or((body, ""));
+        let update = match kind {
+            "STATE" => PlayerUpdate::State(match value {
                 "waiting" => Status::Waiting,
                 "setup" => Status::Setup,
                 "syncing" => Status::Syncing,
@@ -203,14 +255,14 @@ impl Report {
                 "offline" => Status::Offline,
                 "invalid" => Status::Invalid,
                 _ => return None,
-            })),
-            "BACKGROUND" => match value {
-                "0" => Some(Self::Background(false)),
-                "1" => Some(Self::Background(true)),
-                _ => None,
-            },
+            }),
+            "BACKGROUND" => PlayerUpdate::Background(match value {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            }),
             "IMAGE-ROTATION" => {
-                Rotation::from_degrees(value.parse().ok()?).map(Self::ImageRotation)
+                PlayerUpdate::ImageRotation(Rotation::from_degrees(value.parse().ok()?)?)
             }
             "PAIRING" => {
                 let mut fields = value.split_ascii_whitespace();
@@ -228,22 +280,25 @@ impl Report {
                     .next()
                     .and_then(setup::friendly_id)
                     .map(str::to_owned);
-                Some(Self::Pairing {
+                PlayerUpdate::Pairing {
                     state,
                     mac,
                     friendly_id,
-                })
+                }
             }
-            "ACCOUNT" => Some(Self::Account(match value {
+            "ACCOUNT" => PlayerUpdate::Account(match value {
                 "loading" => AccountStatus::Loading,
                 "setup" => AccountStatus::Setup,
                 "ready" => AccountStatus::Ready,
                 "saved" => AccountStatus::Saved,
                 "offline" => AccountStatus::Offline,
+                "restricted" => AccountStatus::Restricted,
                 "failed" => AccountStatus::Failed,
                 _ => return None,
-            })),
-            "DEVICE" if value.len() <= 4096 => Some(Self::Device(DeviceInfo::from_report(value)?)),
+            }),
+            "DEVICE" if value.len() <= 4096 => {
+                PlayerUpdate::Device(DeviceInfo::from_report(value)?)
+            }
             "PREFERENCES" => {
                 let mut fields = value.split_ascii_whitespace();
                 let source = Source::parse(fields.next()?)?;
@@ -257,36 +312,39 @@ impl Report {
                     "0" => false,
                     _ => return None,
                 };
-                Some(Self::Preferences {
+                PlayerUpdate::Preferences {
                     source,
                     seconds,
                     fullscreen,
-                })
+                }
             }
             "IMAGE" => {
                 let count = value
                     .parse()
                     .ok()
-                    .filter(|n| (1..=MAX_IMAGE_BYTES).contains(n))?;
-                Some(Self::Image(count))
+                    .filter(|n| (1..=MAX_IMAGE_BYTES).contains(n));
+                return Some(count.map_or(Self::InvalidImage, Self::Image));
             }
-            "DATA"
-                if !value.is_empty() && value.len() % 2 == 0 && value.len() <= 2 * CHUNK_BYTES =>
-            {
-                let bytes = value
-                    .as_bytes()
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| {
-                        let high = char::from(pair[0]).to_digit(16)? as u8;
-                        let low = char::from(pair[1]).to_digit(16)? as u8;
-                        Some((high << 4) | low)
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Self::Data(bytes))
-            }
-            _ => None,
+            "DATA" => return Some(Self::data(value).map_or(Self::InvalidImage, Self::Data)),
+            _ => return None,
+        };
+        Some(Self::Update(update))
+    }
+
+    fn data(value: &str) -> Option<Vec<u8>> {
+        if value.is_empty() || !value.len().is_multiple_of(2) || value.len() > 2 * CHUNK_BYTES {
+            return None;
         }
+        value
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                let high = char::from(pair[0]).to_digit(16)? as u8;
+                let low = char::from(pair[1]).to_digit(16)? as u8;
+                Some((high << 4) | low)
+            })
+            .collect()
     }
 }

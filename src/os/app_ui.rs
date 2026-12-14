@@ -2,7 +2,7 @@
 
 use core::fmt::{self, Display};
 
-pub use mintley_sdk::abi::{
+pub use mintley_api::abi::{
     MAX_BODY_BYTES, MAX_TITLE_BYTES, MAX_TOAST_BYTES, Page, SubmitError, Toast,
 };
 

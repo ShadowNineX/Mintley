@@ -90,7 +90,14 @@ def update(esp, apply):
     table, app = artifacts()
     require(same(esp, TABLE, table), "Mintley partition table missing")
     if apply:
+        # Compare both sides of the slot while still in the loader. Only
+        # checksums cross USB, and no private data or digests are logged.
+        def outside_slot():
+            return (esp.flash_md5sum(0, APP), esp.flash_md5sum(FILES, SIZE - FILES))
+
+        before = outside_slot()
         write(esp, APP, app)
+        require(outside_slot() == before, "Flash outside the application slot changed")
         print("Verified application update. Data partitions unchanged.", flush=True)
 
 

@@ -22,6 +22,12 @@ enterprise and WEP scan entries. The driver caps the list at 32 names.
 Connection status and errors go to the OS, with no credential or raw
 command logging. Explicit disconnect cancels an active join or relay.
 
+## Station IP address
+
+The S3 supplies IPv4 on the station GOT_IP event. On the C5, Mintley asks for the [station configuration](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/Wi-Fi_AT_Commands.html#at-cipsta) once after association. It parses only the station IPv4 field. If the optional query fails, the connection can still work. The next join obtains a new address. The C5 path does not poll for mid-session DHCP changes.
+
+Wi-Fi Settings, Device status, the TRMNL device page and `wifi status` reuse this report. A rescan on the same connection preserves the address. Reconnecting, disconnecting or turning off Wi-Fi removes the old address. The C5 supports outbound traffic. For an incoming SSH connection use the S3 network.
+
 ## Signal strength
 
 Run `wifi status` to compare the latest sample with the panel. Mintley reads
@@ -62,9 +68,9 @@ rejoin a 5 GHz network on the C5 before scanning. The C5 uses
 [volatile ESP-AT settings](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/Basic_AT_Commands.html#at-sysstore-query-or-set-parameter-store-mode)
 for the join. The driver does not erase existing C5 flash settings.
 
-## HTTPS
+## HTTP and HTTPS
 
-[The relay](../src/drivers/esp/modem/tunnel.rs) forwards one local TLS
+[The relay](../src/drivers/esp/modem/tunnel.rs) forwards one local HTTP or HTTPS
 connection at a time through the C5 using
 [ESP-AT passive TCP receive](https://docs.espressif.com/projects/esp-at/en/latest/esp32c5/AT_Command_Set/TCP-IP_AT_Commands.html).
 The stock archive's factory C5 image contains the required command names.
@@ -73,15 +79,18 @@ This still needs a test against the firmware installed on the actual C5.
 [The existing HTTP client](../src/drivers/esp/http.rs) on the S3 retains
 the original Host header, certificate bundle and TLS hostname. The
 [ESP-IDF 5.5.2 TLS adapter](https://github.com/espressif/esp-idf/blob/v5.5.2/components/esp-tls/esp_tls_mbedtls.c#L879-L901)
-passes that name to mbedTLS. A listener bound only to IPv4 loopback on a
+passes that name to mbedTLS for HTTPS. A listener bound only to IPv4 loopback on a
 temporary port connects the two sides. This requires
 `CONFIG_LWIP_NETIF_LOOPBACK=y`. An unsupported destination, failed relay or
-failed TLS handshake ends the request. There is no plaintext fallback.
+failed TLS handshake ends the request.
 
 The C5 transport supports outgoing HTTPS to DNS names or IPv4 addresses,
-including non-default ports. It does not create an S3 network interface
-for arbitrary sockets. Incoming SSH, general UDP and native S3 SNTP need
-the S3 radio. Check the system clock before testing TLS.
+including non-default ports. When the request is eligible for local HTTP,
+the relay accepts private IPv4 addresses and preserves the request's scheme,
+port and original Host header. See [app network policy](app-network.md) for
+the permissions checked before the transport opens a connection. Arbitrary
+sockets, incoming SSH, general UDP and native S3 SNTP use the S3 radio. Check
+the system clock before testing TLS.
 
 ## Validation
 

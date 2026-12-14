@@ -1,34 +1,37 @@
 mod settings;
 use settings::SettingsPage;
 
-use crate::apps::trmnl::{
-    Frame,
+#[cfg(test)]
+#[path = "../../../tests/apps/trmnl/presentation.rs"]
+mod tests;
+
+use crate::trmnl::{
+    Frame, PlayerCommand, PlayerUpdate,
     account::DeviceInfo,
     special::Special,
-    wire::{AccountStatus, CLOSE, NEXT, OPEN, Pairing, Report, Source, Status},
+    wire::{AccountStatus, Pairing, Source, Status},
 };
-use crate::ui::AppView;
+use crate::views::AppView;
 
-use crate::os::{display::Rotation, navigation::NavigationInput as Shortcut};
-
-struct Incoming {
-    length: usize,
-    bytes: Vec<u8>,
-}
+use mintley_api::native::{
+    apps::AppId,
+    builtin::{BuiltinAction, BuiltinApp, BuiltinCommand, BuiltinReport, BuiltinView},
+    display::Rotation,
+    navigation::NavigationInput as Shortcut,
+    touch::Zone,
+};
 
 pub enum Navigation {
     None,
     Back,
-    Settings,
     ConnectWifi,
     Special(Special),
-    Command(String),
+    Command(PlayerCommand),
 }
 
 #[derive(Default)]
 pub struct Trmnl {
     frame: Option<Frame>,
-    incoming: Option<Incoming>,
     status: Status,
     wifi_online: bool,
     source: Source,
@@ -48,10 +51,6 @@ pub struct Trmnl {
 }
 
 impl Trmnl {
-    pub fn set_frame(&mut self, frame: Frame) {
-        self.frame = Some(frame);
-    }
-
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
             && !self.needs_wifi()
@@ -79,72 +78,35 @@ impl Trmnl {
         }
     }
 
-    pub fn update(&mut self, report: Report) -> bool {
-        match report {
-            Report::State(status) => {
+    pub fn update(&mut self, update: PlayerUpdate) -> bool {
+        match update {
+            PlayerUpdate::State(status) => {
                 if self.status == status {
                     return false;
                 }
                 self.status = status;
             }
-            Report::Image(length) => {
-                let mut bytes = Vec::new();
-                self.incoming = bytes
-                    .try_reserve_exact(length)
-                    .ok()
-                    .map(|()| Incoming { length, bytes });
-                return false;
-            }
-            Report::Data(chunk) => {
-                if let Some(incoming) = &mut self.incoming {
-                    if incoming.bytes.len() + chunk.len() <= incoming.length {
-                        incoming.bytes.extend_from_slice(&chunk);
-                    } else {
-                        self.incoming = None;
-                    }
-                }
-                return false;
-            }
-            Report::End => {
-                let frame = self
-                    .incoming
-                    .take()
-                    .filter(|data| data.bytes.len() == data.length)
-                    .and_then(|data| Frame::decode(&data.bytes).ok());
-                if let Some(frame) = frame {
-                    self.set_frame(frame);
-                } else {
-                    self.status = Status::Invalid;
-                }
-            }
-            Report::Account(status) => self.account = status,
-            Report::Background(enabled) => self.background = enabled,
-            Report::ImageRotation(rotation) => self.rotation = rotation,
-            Report::Pairing {
+            PlayerUpdate::Frame(frame) => self.frame = Some(frame),
+            PlayerUpdate::Account(status) => self.account = status,
+            PlayerUpdate::Background(enabled) => self.background = enabled,
+            PlayerUpdate::ImageRotation(rotation) => self.rotation = rotation,
+            PlayerUpdate::Pairing {
                 state,
                 mac,
                 friendly_id,
             } => {
-                if self.page == SettingsPage::Pairing
-                    && self.mac.is_none()
-                    && mac.is_some()
-                    && state == Pairing::Ready
-                {
-                    self.focus = 1;
-                }
                 self.pairing = state;
                 self.mac = mac;
                 self.friendly_id = friendly_id;
             }
-            Report::Device(device) => self.device = Some(device),
-            Report::Preferences {
+            PlayerUpdate::Device(device) => self.device = Some(device),
+            PlayerUpdate::Preferences {
                 source,
                 seconds,
                 fullscreen,
             } => {
                 if self.source != source {
                     self.frame = None;
-                    self.incoming = None;
                     self.status = Status::Waiting;
                     self.device = None;
                 }
@@ -155,31 +117,6 @@ impl Trmnl {
         }
         self.repair_focus();
         true
-    }
-
-    pub fn open(&mut self) -> &'static str {
-        self.status = Status::Waiting;
-        OPEN
-    }
-
-    pub fn player_input(&self, shortcut: Shortcut) -> Navigation {
-        use crate::os::touch::Zone;
-        match shortcut {
-            Shortcut::Touch(Zone::Left) | Shortcut::Back => Navigation::Back,
-            Shortcut::Touch(Zone::Right) | Shortcut::Connectivity => Navigation::Settings,
-            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.needs_wifi() => {
-                Navigation::ConnectWifi
-            }
-            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.status == Status::Setup => {
-                Navigation::Settings
-            }
-            Shortcut::Select | Shortcut::Touch(Zone::Center) => Navigation::Command(NEXT.into()),
-            _ => Navigation::None,
-        }
-    }
-
-    pub fn close(&mut self) -> &'static str {
-        CLOSE
     }
 
     pub fn view(&self, back: &'static str) -> AppView<'_> {
@@ -226,5 +163,57 @@ impl Trmnl {
                 "Settings",
             ],
         }
+    }
+}
+
+impl BuiltinApp for Trmnl {
+    fn id(&self) -> AppId {
+        AppId::Trmnl
+    }
+
+    fn title(&self) -> &str {
+        AppId::Trmnl.title()
+    }
+
+    fn open(&mut self) -> Option<BuiltinCommand> {
+        self.status = Status::Waiting;
+        Some(BuiltinCommand::Trmnl(PlayerCommand::Open))
+    }
+
+    fn close(&mut self) -> Option<BuiltinCommand> {
+        Some(BuiltinCommand::Trmnl(PlayerCommand::Close))
+    }
+
+    fn input(&mut self, shortcut: Shortcut) -> BuiltinAction {
+        match shortcut {
+            Shortcut::Touch(Zone::Left) | Shortcut::Back => BuiltinAction::Close,
+            Shortcut::Touch(Zone::Right) | Shortcut::Connectivity => BuiltinAction::OpenSettings,
+            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.needs_wifi() => {
+                BuiltinAction::ConnectWifi
+            }
+            Shortcut::Select | Shortcut::Touch(Zone::Center) if self.status == Status::Setup => {
+                BuiltinAction::OpenSettings
+            }
+            Shortcut::Select | Shortcut::Touch(Zone::Center) => {
+                BuiltinAction::Command(BuiltinCommand::Trmnl(PlayerCommand::Next))
+            }
+            _ => BuiltinAction::None,
+        }
+    }
+
+    fn handles_connectivity(&self) -> bool {
+        true
+    }
+
+    fn clean_on_enter(&self) -> bool {
+        true
+    }
+
+    fn report(&mut self, _report: BuiltinReport<'_>) -> bool {
+        false
+    }
+
+    fn view(&self, back: &'static str) -> BuiltinView<'_> {
+        BuiltinView::App(Trmnl::view(self, back))
     }
 }

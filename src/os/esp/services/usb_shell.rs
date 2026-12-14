@@ -11,7 +11,7 @@ use std::{
 // Move the USB reader between the board and a single worker. Allocating a
 // new internal stack on every connection can fail after Wi-Fi and TLS start.
 pub(in crate::os) struct Worker {
-    start: SyncSender<(Console, Vec<u8>)>,
+    start: SyncSender<(Console, mintley::os::password::Zeroizing<Vec<u8>>)>,
     finished: Receiver<Console>,
 }
 
@@ -46,7 +46,9 @@ impl Worker {
     pub fn begin(&self, console: Console, rest: &[u8]) -> Result<(), Console> {
         // Preserve a command pasted in the same packet as the opening line.
         let pending = rest.strip_prefix(b"\n").unwrap_or(rest).to_vec();
-        self.start.send((console, pending)).map_err(|err| err.0.0)
+        self.start
+            .send((console, mintley::os::password::Zeroizing::new(pending)))
+            .map_err(|err| err.0.0)
     }
 
     pub fn released(&self) -> Result<Console, mpsc::TryRecvError> {
@@ -56,7 +58,7 @@ impl Worker {
 
 struct Serial {
     console: Console,
-    pending: io::Cursor<Vec<u8>>,
+    pending: io::Cursor<mintley::os::password::Zeroizing<Vec<u8>>>,
     budget: usize,
     last_input: Instant,
 }

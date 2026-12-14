@@ -19,6 +19,7 @@ pub(crate) struct Session {
     initialized: bool,
     cwd: vfs::Path,
     pub(super) interactive: bool,
+    upload: std::cell::RefCell<mintley::os::package::Upload>,
     pub(super) password_for: std::cell::RefCell<Option<Vec<u8>>>,
 }
 
@@ -96,6 +97,7 @@ impl Session {
                 initialized: false,
                 cwd: vfs::Path::home(),
                 interactive: false,
+                upload: Default::default(),
                 password_for: std::cell::RefCell::new(None),
             });
             Some(Box::from_raw(session))

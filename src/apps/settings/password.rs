@@ -1,5 +1,5 @@
-use crate::os::keyboard::{Label, ROW_COUNT, State};
-use crate::ui::{KeyRow, SettingsView};
+use crate::views::{KeyRow, SettingsView};
+use mintley_api::native::keyboard::{Label, ROW_COUNT, State};
 
 use super::control;
 
@@ -44,9 +44,7 @@ impl Password {
                             Label::Character(c) => control(action, &c.to_string(), "", true),
                         })
                     })
-                    .collect::<Vec<_>>()
-                    .as_slice()
-                    .into(),
+                    .collect::<Vec<_>>(),
             })
             .collect();
         SettingsView {
@@ -59,7 +57,7 @@ impl Password {
                 &self.name
             }
             .into(),
-            mask: "*".repeat(state.len).into(),
+            mask: "*".repeat(state.len),
             focus: state.focus,
             keyboard: true,
             keys,

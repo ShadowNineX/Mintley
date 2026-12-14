@@ -17,7 +17,9 @@ if (NOT CMAKE_BUILD_EARLY_EXPANSION)
     set(WAMR_BUILD_LIBC_UVWASI 0)
     set(WAMR_BUILD_LIB_WASI_THREADS 0)
     set(WAMR_BUILD_THREAD_MGR 0)
-    set(WAMR_BUILD_BULK_MEMORY 0)
+    # Rust guests use memory.copy and memory.fill even without an allocator.
+    # These are bounded by the same single-page memory as scalar accesses.
+    set(WAMR_BUILD_BULK_MEMORY 1)
     set(WAMR_BUILD_REF_TYPES 0)
     set(WAMR_BUILD_SIMD 0)
     set(WAMR_BUILD_EXTENDED_CONST_EXPR 0)

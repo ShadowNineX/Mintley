@@ -1,4 +1,4 @@
-//! ESP-AT owns the outbound TCP socket, but ESP-IDF on the S3 owns TLS.
+//! ESP-AT owns the outbound TCP socket, and HTTPS still uses TLS on the S3.
 //! A one-client, loopback-only relay lets esp_http_client keep its existing
 //! trust bundle, hostname validation, HTTP parser and response limits.
 
@@ -21,34 +21,33 @@ use super::{RADIO, uart::Uart};
 
 pub(crate) struct Tunnel {
     pub url: String,
-    pub server_name: CString,
+    pub server_name: Option<CString>,
     pub host_header: CString,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Tunnel {
-    pub fn open(url: &str) -> io::Result<Self> {
-        let dest = Destination::https(url)
-            .ok_or_else(|| io::Error::other("invalid C5 HTTPS destination"))?;
-        let server_name = CString::new(dest.host).map_err(io::Error::other)?;
+    pub fn open(url: &str, local_http: bool) -> io::Result<Self> {
+        let dest = Destination::parse(url, local_http)
+            .ok_or_else(|| io::Error::other("invalid C5 HTTP destination"))?;
+        let server_name = dest
+            .tls_server_name()
+            .map(CString::new)
+            .transpose()
+            .map_err(io::Error::other)?;
         let host_header = CString::new(dest.authority).map_err(io::Error::other)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        let slash = if dest.target.starts_with('/') {
-            ""
-        } else {
-            "/"
-        };
-        let url = format!("https://{}{slash}{}", listener.local_addr()?, dest.target);
-        let remote = format!("https://{}", dest.authority);
+        let url = dest.loopback_url(listener.local_addr()?.port());
+        let remote = dest.origin();
         let stop = Arc::new(AtomicBool::new(false));
         let cancelled = stop.clone();
         let (ready, result) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .stack_size(12 * 1024)
             .spawn(move || {
-                let Some(dest) = Destination::https(&remote) else {
+                let Some(dest) = Destination::parse(&remote, local_http) else {
                     return;
                 };
                 let Ok(mut radio) = RADIO.try_lock() else {

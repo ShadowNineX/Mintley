@@ -25,9 +25,7 @@ pub(super) fn request(mode: Mode) -> Result<(), &'static str> {
         return Err("Restart already requested.");
     }
     #[cfg(feature = "trmnl-x")]
-    if crate::trmnl::WORK.try_lock().is_err()
-        || crate::drivers::wifi::TRANSFERS.try_write().is_err()
-    {
+    if crate::drivers::wifi::TRANSFERS.try_write().is_err() {
         return Err("A transfer is in progress. Try again when it finishes.");
     }
     *slot = Some(mode);

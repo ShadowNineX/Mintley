@@ -2,18 +2,21 @@ import "fonts/AtkinsonHyperlegible-Regular.ttf";
 import "fonts/AtkinsonHyperlegible-Bold.ttf";
 import { Ink, TouchFooter, Navigation } from "theme.slint";
 export { Navigation } from "theme.slint";
-import { AppCard, HomeScreen } from "home.slint";
+import { AppCard, HomeScreen, CalendarDay } from "home.slint";
+export { CalendarDay } from "home.slint";
+import { ClockFace, ClockScreen } from "clock.slint";
+export { ClockFace, ClockRow } from "clock.slint";
 import { AppTile, AppsScreen } from "apps.slint";
 import { StatusBar } from "status-bar.slint";
 import { FlashScreen } from "flash.slint";
-import { StorageScreen, Usage } from "storage.slint";
-export { Usage } from "storage.slint";
+import { StorageScreen, Usage, Overview, DeviceDetails } from "storage.slint";
+export { Usage, DeviceDetails } from "storage.slint";
 import { Control, KeyRow, WirelessScreen } from "wireless.slint";
 export { Control, KeyRow } from "wireless.slint";
 export { AppCard, AppCardKind } from "home.slint";
 export { AppTile } from "apps.slint";
 
-export enum Surface { timer, home, apps, settings, app, flash }
+export enum Surface { timer, home, apps, settings, app, flash, ssh-setup, overview, clock }
 export enum FocusStatus { ready, running, paused, complete }
 
 export component FocusPanel inherits Window {
@@ -21,7 +24,6 @@ export component FocusPanel inherits Window {
     in property <string> digits: "25";
     in property <float> elapsed: 0;
     in property <Surface> surface: Surface.timer;
-    in property <int> app-count;
     in property <bool> home-can-open;
     in property <bool> app-fullscreen: false;
     in property <bool> app-has-image: false;
@@ -30,19 +32,30 @@ export component FocusPanel inherits Window {
     in property <string> app-left;
     in property <string> app-center;
     in property <string> app-right;
+    in property <[string]> ssh-code;
+    // Dynamic setup codes need their complete alphabet embedded for e-paper.
+    in property <string> ssh-code-characters: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
     in property <string> clock-label: "00:00";
+    in property <ClockFace> clock-face;
     in property <int> battery: -1;
     in property <int> wifi-bars;
+    in property <bool> standby;
     in property <string> toast-label;
     in property <length> toast-width;
     in property <length> toast-height;
     in property <length> toast-windowed-top;
     in property <length> toast-fullscreen-top;
     in property <string> home-status;
+    in property <[string]> home-clock;
+    in property <string> home-period;
     in property <int> home-focus: 0;
     in property <[AppCard]> home-entries;
-    in property <string> home-wifi;
-    in property <string> home-bluetooth;
+    in property <bool> home-shows-time;
+    in property <[CalendarDay]> week;
+    in property <string> date-label;
+    in property <string> home-startup;
+    in property <int> home-page;
+    in property <int> home-pages;
     in property <[AppTile]> apps-entries;
     in property <int> apps-focus;
     in property <int> apps-page;
@@ -55,14 +68,15 @@ export component FocusPanel inherits Window {
         root.status == FocusStatus.complete ? "Complete" : "Ready";
     in property <bool> settings-menu-visible: false;
     in property <[Usage]> usage;
+    in property <DeviceDetails> details;
     in property <bool> settings-compact: false;
     in property <bool> keyboard-visible: false;
     // Keep the non-default key glyphs in a root input property so Slint embeds
     // them even when the keyboard's accessible description is lowered away.
     in property <string> keyboard-description: "Svenska adds å, ä, ö. Shift selects Å, Ä, Ö. Symbols include `.";
-    // Rust supplies status messages and rotation labels at runtime. Include
-    // their punctuation in the software renderer's embedded glyph set too.
-    in property <string> status-punctuation: "’…°<";
+    // Rust supplies these symbols and city names such as São Paulo at runtime.
+    // Keep their glyphs in the software renderer's embedded font.
+    in property <string> status-punctuation: "’…°<×→ã";
     in property <string> network-title;
     in property <string> network-status;
     in property <string> network-label;
@@ -146,18 +160,9 @@ export component FocusPanel inherits Window {
         }
 
         Rectangle {
-            height: 168px;
-            visible: !Navigation.hidden;
-            Rectangle {
-                x: 132px;
-                y: 0px;
-                width: parent.width - 264px;
-                height: 3px;
-                background: Ink.rule;
-            }
+            height: Navigation.bar-height;
             TouchFooter {
-                y: 18px;
-                height: parent.height - 18px;
+                y: parent.height - self.height;
                 zones: [
                     { label: root.status == FocusStatus.paused ? "Resume" : "Start", enabled: root.status != FocusStatus.running },
                     { label: "Pause", enabled: root.status == FocusStatus.running },
@@ -168,7 +173,7 @@ export component FocusPanel inherits Window {
     }
 
     if root.surface == Surface.timer : Text {
-        y: 1172px;
+        y: 1222px;
         width: parent.width;
         text: "Double-tap right to go back · Hold center to sleep";
         horizontal-alignment: center;
@@ -176,6 +181,18 @@ export component FocusPanel inherits Window {
         color: Ink.secondary;
     }
 
+    if root.surface == Surface.clock : ClockScreen {
+        width: parent.width;
+        height: parent.height;
+        face: root.clock-face;
+    }
+    if root.surface == Surface.overview : Overview {
+        width: parent.width;
+        height: parent.height;
+        details: root.details;
+        battery: root.battery;
+        usage: root.usage;
+    }
     if root.surface == Surface.settings && root.usage.length > 0 : StorageScreen {
         width: parent.width;
         height: parent.height;
@@ -205,15 +222,17 @@ export component FocusPanel inherits Window {
         width: parent.width;
         height: parent.height;
         status: root.home-status;
+        clock: root.home-clock;
+        period: root.home-period;
         focused-action: root.home-focus;
         entries: root.home-entries;
-        app-count: root.app-count;
+        week: root.week;
+        battery: root.battery;
+        date-label: root.date-label;
         can-open: root.home-can-open;
-        minutes: root.digits;
-        timer-status: root.timer-status;
-        elapsed: root.elapsed;
-        wifi: root.home-wifi;
-        bluetooth: root.home-bluetooth;
+        startup: root.home-startup;
+        page: root.home-page;
+        pages: root.home-pages;
     }
 
     if root.surface == Surface.apps : AppsScreen {
@@ -231,7 +250,9 @@ export component FocusPanel inherits Window {
     if root.surface == Surface.app : Rectangle {
         width: parent.width;
         height: parent.height;
-        background: white;
+        // The compositor draws slides outside Slint. Switching the backing
+        // rectangle repaints the entire old slide when a notice replaces it.
+        background: root.app-has-image ? transparent : white;
 
         if !root.app-has-image : Text {
             x: 132px;
@@ -258,8 +279,7 @@ export component FocusPanel inherits Window {
             color: Ink.secondary;
         }
         if !root.app-fullscreen : TouchFooter {
-            y: 1288px;
-            height: parent.height - self.y;
+            y: parent.height - self.height;
             zones: [
                 { label: root.app-left, enabled: true },
                 { label: root.app-center, enabled: true },
@@ -268,11 +288,29 @@ export component FocusPanel inherits Window {
         }
     }
 
+    if root.surface == Surface.ssh-setup : Rectangle {
+        width: parent.width; height: parent.height; background: white;
+        Text { x: 132px; y: 180px; text: "Set up SSH"; font-size: 88px; font-weight: 700; color: Ink.strong; }
+        Text { x: 132px; y: 320px; width: parent.width - 264px; text: "Log in as mintley using this one-time code. It is valid for 5 minutes. You will be asked to change your password.";
+            font-size: 42px; color: Ink.secondary; wrap: word-wrap; }
+        if root.ssh-code.length == 0 : Text { x: 132px; y: 650px; text: "Waiting for setup code…"; font-size: 40px; color: Ink.secondary; }
+        for glyph[index] in root.ssh-code : Text {
+            x: 132px + index * 64px; y: 650px; width: 64px; height: 110px;
+            text: glyph; font-size: 75px; font-weight: 700; color: Ink.strong;
+            horizontal-alignment: center;
+        }
+        TouchFooter {
+            y: parent.height - self.height;
+            zones: [{ label: "Back", enabled: true }, { label: "", enabled: false }, { label: "", enabled: false }]; }
+    }
     if root.surface == Surface.flash : FlashScreen { }
     if root.surface != Surface.flash && (root.surface != Surface.app || !root.app-fullscreen) : StatusBar {
         y: 0px;
         width: parent.width;
-        clock: root.clock-label;
+        clock: (root.surface == Surface.home && root.home-shows-time)
+            || (root.surface == Surface.clock && (root.clock-face.tab == 0 || root.clock-face.alert))
+            ? "Mintley" : root.clock-label;
+        standby: root.standby;
         battery: root.battery;
         wifi-bars: root.wifi-bars;
     }
@@ -280,7 +318,8 @@ export component FocusPanel inherits Window {
     if root.toast-label != "" : Rectangle {
         width: root.toast-width;
         x: (parent.width - self.width) / 2;
-        y: Navigation.hidden || (root.surface == Surface.app && root.app-fullscreen) ? root.toast-fullscreen-top : root.toast-windowed-top;
+        y: (Navigation.hidden && !(root.surface == Surface.clock && root.clock-face.alert))
+            || (root.surface == Surface.app && root.app-fullscreen) ? root.toast-fullscreen-top : root.toast-windowed-top;
         height: root.toast-height;
         border-radius: 12px;
         background: Ink.strong;

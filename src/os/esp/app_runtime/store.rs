@@ -1,21 +1,22 @@
 use std::{
     error::Error,
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
 
+use super::access::GrantStore;
 use crate::os::storage::{self, crc32};
-use mintley::os::apps::{Failure, MAX_MODULE_BYTES, UserAppId};
-use mintley::os::{filesystem, package};
+use mintley::os::access::Subject;
+use mintley::os::apps::{Failure, UserAppId};
+use mintley::os::{
+    filesystem, package,
+    slots::{self, Records},
+};
 
-const MAX_APP_BYTES: usize = MAX_MODULE_BYTES;
-const RECORD_BYTES: usize = 16;
-const COMMIT_BYTES: usize = 16;
-const HEADER_BYTES: usize = RECORD_BYTES + COMMIT_BYTES;
-const COMMIT_MAGIC: &[u8; 8] = b"MINTAPP1";
-
+const ENVELOPE_MAGIC: &[u8; 8] = b"MINTINS1";
+const ENVELOPE_BYTES: usize = 40;
+const MAX_APP_BYTES: usize = package::MAX_PACKAGE_BYTES + ENVELOPE_BYTES;
 // Serialize package transactions across all AppStore handles.
 fn lock_packages() -> io::Result<MutexGuard<'static, ()>> {
     static PACKAGES: Mutex<()> = Mutex::new(());
@@ -24,24 +25,27 @@ fn lock_packages() -> io::Result<MutexGuard<'static, ()>> {
         .map_err(|_| io::Error::other("package lock poisoned"))
 }
 
+pub struct Installed {
+    pub image: Vec<u8>,
+    pub identity: [u8; 32],
+    pub permissions: u16,
+    pub services: u16,
+    pub version: u64,
+}
+
+impl Installed {
+    pub fn subject(&self) -> Subject {
+        Subject {
+            identity: self.identity,
+            version: self.version,
+            declared: self.permissions,
+            services: self.services,
+        }
+    }
+}
+
 pub struct AppStore {
     apps: PathBuf,
-}
-
-struct Records {
-    slots: [PathBuf; 2],
-}
-
-struct Record {
-    slot: usize,
-    generation: u64,
-    len: usize,
-    checksum: u32,
-}
-
-struct Candidate {
-    record: Record,
-    file: File,
 }
 
 impl AppStore {
@@ -51,9 +55,26 @@ impl AppStore {
         Ok(Self { apps })
     }
 
-    pub fn load(&self, id: UserAppId) -> io::Result<Option<Vec<u8>>> {
+    pub fn load_installed(&self, id: UserAppId) -> io::Result<Option<Installed>> {
         let _lock = lock_packages()?;
-        self.records(id).image()
+        installed(&self.records(id), id)
+    }
+
+    /// Keep a permission edit in the same transaction as the installation
+    /// check. Never migrate a grant that was revoked during replacement.
+    pub(super) fn with_subject<T>(
+        &self,
+        id: UserAppId,
+        expected: Subject,
+        edit: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<T> {
+        let _lock = lock_packages()?;
+        let current = installed(&self.records(id), id)?.ok_or(io::ErrorKind::NotFound)?;
+        if current.subject() != expected {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        drop(current);
+        edit()
     }
 
     pub fn catalog(&self) -> io::Result<Vec<UserAppId>> {
@@ -62,31 +83,48 @@ impl AppStore {
     }
 
     fn installed_ids(&self) -> io::Result<Vec<UserAppId>> {
+        Ok(self.catalog_state()?.0)
+    }
+
+    // Keep corrupt and interrupted-removal launchers intact as evidence, while
+    // excluding those apps from the public catalog.
+    fn catalog_state(&self) -> io::Result<(Vec<UserAppId>, Vec<UserAppId>)> {
         let mut ids = Vec::new();
+        let mut hidden = Vec::new();
         for directory in fs::read_dir(self.apps.join("packages"))? {
             let directory = directory?;
             if !directory.file_type()?.is_dir() {
                 continue;
             }
-            if let Some(id) = directory.file_name().to_str().and_then(UserAppId::parse)
-                && self.records(id).has_image()?
-            {
-                ids.push(id);
+            if let Some(id) = directory.file_name().to_str().and_then(UserAppId::parse) {
+                let records = self.records(id);
+                if records.removal_pending()? {
+                    hidden.push(id);
+                    continue;
+                }
+                match installed(&records, id) {
+                    Ok(Some(_)) => ids.push(id),
+                    Ok(None) => (),
+                    Err(error) if slots::is_corrupt(&error) => hidden.push(id),
+                    Err(error) => return Err(error),
+                }
             }
         }
         ids.sort_unstable();
-        Ok(ids)
+        hidden.sort_unstable();
+        Ok((ids, hidden))
     }
 
     /// Restore the public directory after a reset between updating a package
     /// and creating or removing its launcher. Committed slots are authoritative.
     pub(super) fn sync_launchers(&self) -> io::Result<()> {
         let _lock = lock_packages()?;
-        let ids = self.installed_ids()?;
+        let (ids, hidden) = self.catalog_state()?;
         for entry in fs::read_dir(Path::new(filesystem::ROOT).join("usr/bin"))? {
             let entry = entry?;
             if let Some(id) = entry.file_name().to_str().and_then(UserAppId::parse)
                 && ids.binary_search(&id).is_err()
+                && hidden.binary_search(&id).is_err()
             {
                 fs::remove_file(entry.path())?;
             }
@@ -95,16 +133,58 @@ impl AppStore {
     }
 
     pub fn install(&self, id: UserAppId, image: &[u8]) -> Result<(), Failure> {
-        let decoded = package::decode(image)?;
-        super::wasm::validate(&decoded)?;
-        let packed = package::pack(&decoded)?;
-        let image = packed.as_ref();
+        let parsed = package::parse(image)?;
+        if parsed.id.is_some_and(|declared| declared != id) {
+            return Err(Failure::Invalid);
+        }
+        super::wasm::validate(&parsed.image)?;
+        let packed = if parsed.kind == package::Kind::Legacy {
+            Some(package::pack(&parsed.image)?)
+        } else {
+            None
+        };
+        let payload = packed.as_ref().map_or(image, |p| p.as_ref());
         let _lock = lock_packages().map_err(|_| Failure::Storage)?;
         let records = self.records(id);
-        let previous = records
-            .latest()
-            .map_err(|_| Failure::Storage)?
-            .map(|(record, _)| record);
+        if records.removal_pending().map_err(|_| Failure::Storage)? {
+            return Err(Failure::Storage);
+        }
+        let previous_entry = records.latest().map_err(|_| Failure::Storage)?;
+        let mut nonce = [0u8; 32];
+        let mut preserve = false;
+        let mut old_subject = None;
+        if let Some((_, old)) = &previous_entry {
+            let (old_nonce, old_payload) = unwrap_envelope(old);
+            let continuity = package::check_update(id, old_payload, image)?;
+            if let Some(old_nonce) = old_nonce {
+                let previous = package::parse(old_payload)?;
+                let unchanged =
+                    previous.kind == parsed.kind && previous.image == parsed.image && !continuity;
+                preserve = continuity || unchanged;
+                if preserve {
+                    nonce.copy_from_slice(old_nonce);
+                }
+                let subject = identify(id, old_nonce, &previous);
+                if continuity {
+                    let next = identify(id, &nonce, &parsed);
+                    GrantStore::open()
+                        .and_then(|store| store.stage(subject, next))
+                        .map_err(|_| Failure::Storage)?;
+                }
+                if !unchanged {
+                    old_subject = Some(subject);
+                }
+            }
+        }
+        if !preserve {
+            unsafe { esp_idf_sys::esp_fill_random(nonce.as_mut_ptr().cast(), nonce.len()) };
+        }
+        let mut envelope = Vec::with_capacity(ENVELOPE_BYTES + payload.len());
+        envelope.extend_from_slice(ENVELOPE_MAGIC);
+        envelope.extend_from_slice(&nonce);
+        envelope.extend_from_slice(payload);
+        let image = envelope.as_slice();
+        let previous = previous_entry.map(|(record, _)| record);
         let new_app = previous.is_none();
         let result = create_launcher(id)
             .and_then(|_| records.prepare())
@@ -115,6 +195,11 @@ impl AppStore {
                 let _ = fs::remove_file(slot);
             }
             let _ = fs::remove_dir(records.slots[0].parent().unwrap());
+        }
+        if result.is_ok()
+            && let Some(old) = old_subject
+        {
+            let _ = GrantStore::open().and_then(|store| store.remove(old));
         }
         result.map_err(|error| {
             if error.kind() == io::ErrorKind::StorageFull {
@@ -128,144 +213,96 @@ impl AppStore {
     pub fn remove(&self, id: UserAppId) -> io::Result<()> {
         let _lock = lock_packages()?;
         let records = self.records(id);
-        let active = records.latest()?.map_or(1, |(record, _)| record.slot);
-        // Remove the backup first so a restart cannot restore it after removal.
-        // Unlinking also works when the volume has no space for a new file.
-        for slot in [1 - active, active] {
-            match fs::remove_file(&records.slots[slot]) {
+        let subject = match records.latest_for_removal() {
+            Ok(Some((_, data))) => match installed_data(&data, id) {
+                Ok(app) => Some(app.subject()),
+                Err(error) if slots::is_corrupt(&error) => None,
+                Err(error) => return Err(error),
+            },
+            Ok(None) => None,
+            Err(error) if slots::is_corrupt(&error) => None,
+            Err(error) => return Err(error),
+        };
+        // The marker is durable before grant or slot changes. If power fails,
+        // neither the current nor the backup slot can be launched as a rollback.
+        records.begin_removal()?;
+        if let Some(app) = subject {
+            GrantStore::open()?.remove(app)?;
+        }
+        for slot in &records.slots {
+            match fs::remove_file(slot) {
                 Ok(()) => (),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
                 Err(error) => return Err(error),
             }
         }
-        let _ = fs::remove_dir(records.slots[0].parent().unwrap());
         match fs::remove_file(launcher(id)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+        records.finish_removal()?;
+        let _ = fs::remove_dir(records.slots[0].parent().unwrap());
         Ok(())
     }
 
     fn records(&self, id: UserAppId) -> Records {
         let dir = self.apps.join("packages").join(id.as_str());
         let slots = ["slot-a.bin", "slot-b.bin"].map(|slot| dir.join(slot));
-        Records { slots }
+        Records {
+            slots,
+            max_bytes: MAX_APP_BYTES,
+            crc32,
+        }
     }
 }
 
-impl Records {
-    fn prepare(&self) -> io::Result<()> {
-        for slot in &self.slots {
-            fs::create_dir_all(slot.parent().unwrap())?;
-        }
-        Ok(())
+fn installed(records: &Records, id: UserAppId) -> io::Result<Option<Installed>> {
+    let Some((_, data)) = records.latest()? else {
+        return Ok(None);
+    };
+    installed_data(&data, id).map(Some)
+}
+
+fn installed_data(data: &[u8], id: UserAppId) -> io::Result<Installed> {
+    let (nonce, payload) = unwrap_envelope(data);
+    let parsed = package::parse(payload).map_err(|failure| match failure {
+        Failure::Invalid => slots::corrupt("invalid stored package"),
+        _ => io::Error::other("could not read stored package"),
+    })?;
+    if parsed.id.is_some_and(|declared| declared != id) {
+        return Err(slots::corrupt("stored package ID mismatch"));
     }
+    let subject = identify(id, nonce.unwrap_or(&[0; 32]), &parsed);
+    Ok(Installed {
+        image: parsed.image,
+        identity: subject.identity,
+        permissions: subject.declared,
+        services: subject.services,
+        version: subject.version,
+    })
+}
 
-    fn image(&self) -> io::Result<Option<Vec<u8>>> {
-        let Some((_, image)) = self.latest()? else {
-            return Ok(None);
-        };
-        match package::decode(&image).map_err(|_| io::ErrorKind::InvalidData)? {
-            std::borrow::Cow::Borrowed(_) => Ok(Some(image)),
-            std::borrow::Cow::Owned(decoded) => Ok(Some(decoded)),
-        }
+fn identify(id: UserAppId, nonce: &[u8; 32], parsed: &package::Parsed) -> Subject {
+    let signer = match &parsed.kind {
+        package::Kind::Signed(key) | package::Kind::Development(key) => Some(key),
+        package::Kind::Legacy => None,
+    };
+    Subject {
+        identity: package::identity(id, nonce, signer),
+        version: parsed.version,
+        declared: parsed.permissions,
+        services: parsed.services,
     }
+}
 
-    fn has_image(&self) -> io::Result<bool> {
-        // Listing or replacing apps needs only the validated record, never an inflater.
-        Ok(self.latest()?.is_some())
-    }
-
-    fn latest(&self) -> io::Result<Option<(Record, Vec<u8>)>> {
-        let mut records = [self.candidate(0)?, self.candidate(1)?];
-        if records[0].as_ref().map(|entry| entry.record.generation)
-            < records[1].as_ref().map(|entry| entry.record.generation)
-        {
-            records.swap(0, 1);
-        }
-        for Candidate { record, mut file } in records.into_iter().flatten() {
-            let mut image = vec![0; record.len];
-            match file.read_exact(&mut image) {
-                Ok(()) if crc32(&image) == record.checksum => {
-                    return Ok(Some((record, image)));
-                }
-                Ok(()) => (),
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => (),
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(None)
-    }
-
-    fn candidate(&self, slot: usize) -> io::Result<Option<Candidate>> {
-        let mut file = match File::open(&self.slots[slot]) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let mut header = [0; HEADER_BYTES];
-        match file.read_exact(&mut header) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(error) => return Err(error),
-        }
-        let (fields, commit) = header.split_at(RECORD_BYTES);
-        let fields_crc = u32::from_le_bytes(commit[8..12].try_into().unwrap());
-        if &commit[..8] != COMMIT_MAGIC || commit[12..] != [0; 4] || crc32(fields) != fields_crc {
-            return Ok(None);
-        }
-        let generation = u64::from_le_bytes(fields[..8].try_into().unwrap());
-        let len = u32::from_le_bytes(fields[8..12].try_into().unwrap()) as usize;
-        if generation == 0 || !(1..=MAX_APP_BYTES).contains(&len) {
-            return Ok(None);
-        }
-        Ok(Some(Candidate {
-            record: Record {
-                slot,
-                generation,
-                len,
-                checksum: u32::from_le_bytes(fields[12..16].try_into().unwrap()),
-            },
-            file,
-        }))
-    }
-
-    fn commit(&self, previous: Option<Record>, image: &[u8]) -> io::Result<()> {
-        let (slot, generation) = match previous {
-            Some(record) => (
-                1 - record.slot,
-                record
-                    .generation
-                    .checked_add(1)
-                    .ok_or_else(|| io::Error::other("apps generation exhausted"))?,
-            ),
-            None => (0, 1),
-        };
-        let mut fields = [0; RECORD_BYTES];
-        fields[..8].copy_from_slice(&generation.to_le_bytes());
-        fields[8..12].copy_from_slice(&(image.len() as u32).to_le_bytes());
-        fields[12..16].copy_from_slice(&crc32(image).to_le_bytes());
-        let mut commit = [0; COMMIT_BYTES];
-        commit[..8].copy_from_slice(COMMIT_MAGIC);
-        commit[8..12].copy_from_slice(&crc32(&fields).to_le_bytes());
-
-        // Keep the other file intact. Invalidate this slot before reusing its data blocks.
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&self.slots[slot])?;
-        file.write_all(&[0; HEADER_BYTES])?;
-        file.sync_all()?;
-        file.rewind()?;
-        file.write_all(&fields)?;
-        file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
-        file.write_all(image)?;
-        file.sync_all()?;
-        file.seek(SeekFrom::Start(RECORD_BYTES as u64))?;
-        file.write_all(&commit)?;
-        file.sync_all()?;
-        Ok(())
+fn unwrap_envelope(data: &[u8]) -> (Option<&[u8; 32]>, &[u8]) {
+    if data.starts_with(ENVELOPE_MAGIC) && data.len() > ENVELOPE_BYTES {
+        (
+            Some(data[8..ENVELOPE_BYTES].try_into().unwrap()),
+            &data[ENVELOPE_BYTES..],
+        )
+    } else {
+        (None, data)
     }
 }
 

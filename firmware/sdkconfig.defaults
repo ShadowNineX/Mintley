@@ -14,6 +14,9 @@ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 # NimBLE provides the central scanner and the peripheral advertisement.
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+# Keep existing bonds intact when a peer tries to pair again.
+# CONFIG_BT_NIMBLE_HANDLE_REPEAT_PAIRING_DELETION is not set
 # `/data` uses standard FAT files and long names on the wear-leveled flash volume.
 CONFIG_FATFS_LFN_HEAP=y
 # Run guest apps with the classic interpreter and supply no guest libc.

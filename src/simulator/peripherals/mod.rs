@@ -20,6 +20,10 @@ impl PreviewDisplay {
         Self { frame, panel }
     }
 
+    pub fn busy(&self) -> bool {
+        self.panel.busy()
+    }
+
     pub fn pixels(&self) -> &[u32] {
         self.panel.pixels()
     }
@@ -38,9 +42,7 @@ impl DisplayDriver for PreviewDisplay {
     }
 
     fn present(&mut self, update: FrameUpdate) -> Result<bool, Infallible> {
-        if update == FrameUpdate::Scene {
-            self.panel.require_full_refresh();
-        }
+        self.panel.request(update);
         Ok(self.panel.update(
             Instant::now(),
             self.frame.pixels(),

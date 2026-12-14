@@ -1,5 +1,6 @@
 //! Decode the TRMNL X IQS323 register snapshot before classifying gestures.
 
+#[path = "iqs323/stream.rs"]
 mod stream;
 pub use stream::TouchStream;
 

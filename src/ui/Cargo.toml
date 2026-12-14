@@ -1,0 +1,22 @@
+[package]
+name = "mintley-shell"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "mod.rs"
+
+[dependencies]
+mintley-api = { path = "../api", features = ["native"] }
+mintley-apps = { path = "../apps", features = ["ui"] }
+mintley-core = { path = "../os" }
+mintley-hal = { path = "../drivers" }
+embedded-graphics = "0.8.2"
+slint = { version = "=1.19.1", default-features = false, features = ["compat-1-2", "renderer-software", "libm", "unsafe-single-threaded"] }
+
+[build-dependencies]
+slint-build = { version = "=1.19.1", features = ["sdf-fonts"] }
+
+[dev-dependencies]
+mintley-services = { path = "../services" }

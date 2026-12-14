@@ -1,4 +1,4 @@
-use crate::os::preferences::Record;
+use mintley_api::native::preferences::Record;
 use serde_json::Value;
 use std::ffi::CString;
 

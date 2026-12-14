@@ -2,7 +2,8 @@
 //! protocol as UART0. Only the transport and power sequencing depend on ESP-IDF.
 extern crate alloc;
 
-use alloc::{format, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
+use mintley_api::native::hostname::Hostname;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct AccessPoint {
@@ -104,10 +105,11 @@ pub fn join_command(ssid: &[u8], password: &[u8]) -> Option<Vec<u8>> {
     Some(command)
 }
 
-/// A validated TCP destination. Only the DNS name and port go into CIPSTART.
-/// The request target travels inside the TLS session.
+/// A checked HTTP destination. Only the host and port go into CIPSTART.
+/// The request target goes to the S3 HTTP client through the loopback relay.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Destination<'a> {
+    scheme: &'static str,
     pub authority: &'a str,
     pub host: &'a str,
     pub port: u16,
@@ -115,18 +117,24 @@ pub struct Destination<'a> {
 }
 
 impl<'a> Destination<'a> {
-    pub fn https(url: &'a str) -> Option<Self> {
+    pub fn parse(url: &'a str, local_http: bool) -> Option<Self> {
         if url.bytes().any(|b| b.is_ascii_control() || b == b' ') {
             return None;
         }
-        let rest = url.strip_prefix("https://")?;
+        let (scheme, rest, default_port) = if let Some(rest) = url.strip_prefix("https://") {
+            ("https", rest, 443)
+        } else if local_http {
+            ("http", url.strip_prefix("http://")?, 80)
+        } else {
+            return None;
+        };
         let (authority, target) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
         let (host, port) = match authority.split_once(':') {
             Some((host, digits)) if digits.bytes().all(|b| b.is_ascii_digit()) => {
                 (host, digits.parse().ok()?)
             }
             Some(_) => return None,
-            None => (authority, 443),
+            None => (authority, default_port),
         };
         // Leave room for command syntax inside ESP-AT's 256-byte line limit.
         if host.is_empty()
@@ -135,15 +143,37 @@ impl<'a> Destination<'a> {
             || !host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            || (scheme == "http"
+                && !host
+                    .parse::<core::net::Ipv4Addr>()
+                    .is_ok_and(|address| address.is_private()))
         {
             return None;
         }
         Some(Self {
+            scheme,
             authority,
             host,
             port,
             target,
         })
+    }
+
+    pub fn origin(&self) -> String {
+        format!("{}://{}", self.scheme, self.authority)
+    }
+
+    pub fn loopback_url(&self, port: u16) -> String {
+        let slash = if self.target.starts_with('/') {
+            ""
+        } else {
+            "/"
+        };
+        format!("{}://127.0.0.1:{port}{slash}{}", self.scheme, self.target)
+    }
+
+    pub fn tls_server_name(&self) -> Option<&'a str> {
+        (self.scheme == "https").then_some(self.host)
     }
 }
 
@@ -191,6 +221,26 @@ impl<P: Port> Link<P> {
         self.command(cmd, 5, |_| {})
     }
 
+    /// Apply the station name before joining, so the first DHCP request uses it.
+    /// Some older modems reject the optional hostname command.
+    pub fn join_station(&mut self, command: &[u8], hostname: &str) -> Result<bool, Error> {
+        if !Hostname::is_wifi_label(hostname) {
+            return Err(Error::Rejected);
+        }
+        let hostname_command = format!("AT+CWHOSTNAME=\"{hostname}\"");
+        let hostname_applied = match self.command(hostname_command.as_bytes(), 1, |_| {}) {
+            Ok(()) => true,
+            Err(Error::Rejected) => false,
+            Err(error) => return Err(error),
+        };
+        self.online = false;
+        self.command(command, 20, |_| {})?;
+        if !self.online {
+            return Err(Error::Rejected);
+        }
+        Ok(hostname_applied)
+    }
+
     pub fn start_sntp(&mut self) -> Result<(), Error> {
         self.command(br#"AT+CIPSNTPCFG=1,0,"pool.ntp.org""#, 1, |_| {})
     }
@@ -205,6 +255,20 @@ impl<P: Port> Link<P> {
         Ok(seconds
             .and_then(|s| s.checked_mul(1000))
             .filter(|ms| crate::os::clock::valid_time(*ms)))
+    }
+
+    /// Ask once after association. Ignore the gateway, netmask and IPv6 records.
+    pub fn station_address(&mut self) -> Result<Option<core::net::Ipv4Addr>, Error> {
+        let mut address = None;
+        self.command(b"AT+CIPSTA?", 1, |line| {
+            if let Some(ip) = line
+                .strip_prefix(b"+CIPSTA:ip:\"")
+                .and_then(|field| field.strip_suffix(b"\""))
+            {
+                address = number::<core::net::Ipv4Addr>(ip);
+            }
+        })?;
+        Ok(address.filter(|ip| self.online && !ip.is_unspecified() && !ip.is_broadcast()))
     }
 
     /// A missing measurement alone does not mean the station disconnected.

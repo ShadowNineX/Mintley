@@ -53,9 +53,8 @@ pub fn request(
     limit: usize,
     local_http: bool,
 ) -> io::Result<Response> {
-    if !(url.starts_with("https://")
-        || local_http && url.starts_with("http://") && headers.is_empty())
-    {
+    let local_http = local_http && headers.is_empty();
+    if !(url.starts_with("https://") || local_http && url.starts_with("http://")) {
         return Err(io::Error::other("expected HTTPS"));
     }
     let _transfer = crate::drivers::wifi::TRANSFERS
@@ -63,7 +62,7 @@ pub fn request(
         .map_err(|_| io::Error::other("Wi-Fi transfer lock poisoned"))?;
     #[cfg(feature = "trmnl-x")]
     let tunnel = crate::drivers::modem::online()
-        .then(|| crate::drivers::modem::Tunnel::open(url))
+        .then(|| crate::drivers::modem::Tunnel::open(url, local_http))
         .transpose()?;
     #[cfg(feature = "trmnl-x")]
     let url = tunnel.as_ref().map_or(url, |t| t.url.as_str());
@@ -76,7 +75,8 @@ pub fn request(
         #[cfg(feature = "trmnl-x")]
         common_name: tunnel
             .as_ref()
-            .map_or(ptr::null(), |t| t.server_name.as_ptr()),
+            .and_then(|t| t.server_name.as_deref())
+            .map_or(ptr::null(), CStr::as_ptr),
         crt_bundle_attach: Some(sys::esp_crt_bundle_attach),
         timeout_ms: 5000,
         disable_auto_redirect: true,

@@ -11,9 +11,12 @@ use std::sync::{
 };
 
 use esp_idf_sys::{self as sys, EspError};
-use mintley::drivers::modem::{AccessPoint, Error, Link, collect_network};
+use mintley::{
+    api::native::radio::{Phase, Radio as Kind, Report},
+    drivers::modem::{AccessPoint, Error, Link, collect_network},
+};
 
-use crate::drivers::panel;
+use crate::{drivers::panel, reports};
 
 pub(crate) use tunnel::Tunnel;
 
@@ -58,7 +61,7 @@ impl Radio {
     fn lost(&mut self) {
         self.resume_command = None;
         let _ = self.power_down();
-        crate::report!("MINTLEY RADIO WIFI STATE error Connection lost");
+        reports::status(Kind::Wifi, Phase::Error, "Connection lost");
     }
 }
 
@@ -114,12 +117,9 @@ pub(crate) fn scan(limit: usize) -> Result<(), Error> {
     }
     status?;
     for ap in &results {
-        crate::report!(
-            "MINTLEY RADIO WIFI ITEM {} {} {}",
-            crate::drivers::Hex(&ap.ssid),
-            ap.rssi,
-            u8::from(ap.protected)
-        );
+        if let Some(report) = Report::wifi_entry(&ap.ssid, ap.rssi, ap.protected) {
+            reports::radio(report);
+        }
     }
     radio.networks = results;
     Ok(())
@@ -133,18 +133,33 @@ pub(crate) fn prefer_c5(ssid: &[u8], protected: bool) -> Result<bool, EspError> 
         .any(|ap| ap.ssid == ssid && ap.protected == protected && ap.channel >= 36))
 }
 
-pub(crate) fn join(command: Vec<u8>) -> Result<(), Error> {
+pub(crate) fn join(command: Vec<u8>, hostname: &str) -> Result<(), Error> {
     let mut radio = RADIO.lock().map_err(|_| Error::Io)?;
     let link = radio.open()?;
-    link.online = false;
-    let response = link.command(&command, 20, |_| {});
-    if response.is_err() || !link.online {
+    match link.join_station(&command, hostname) {
+        Ok(true) => {}
+        Ok(false) => eprintln!("Wi-Fi modem rejected the station hostname."),
+        Err(error) => {
+            let _ = radio.power_down();
+            return Err(error);
+        }
+    }
+    // Older modem firmware may decline the optional query. An unsolicited
+    // disconnect during the reply, however, really does end the association.
+    let address = link.station_address().ok().flatten();
+    if !link.online {
         let _ = radio.power_down();
-        return Err(response.err().unwrap_or(Error::Rejected));
+        return Err(Error::Rejected);
     }
     radio.resume_command = Some(command);
     ONLINE.store(true, SeqCst);
-    crate::report!("MINTLEY RADIO WIFI STATE connected ESP32-C5");
+    reports::status(
+        Kind::Wifi,
+        Phase::Connected,
+        address
+            .map(|address| address.to_string())
+            .unwrap_or_default(),
+    );
     Ok(())
 }
 
@@ -156,7 +171,7 @@ pub(crate) fn disconnect() -> Result<(), EspError> {
         let _ = link.command(b"AT+CWQAP", 1, |_| {});
     }
     radio.power_down()?;
-    crate::report!("MINTLEY RADIO WIFI STATE idle");
+    reports::status(Kind::Wifi, Phase::Idle, "");
     Ok(())
 }
 

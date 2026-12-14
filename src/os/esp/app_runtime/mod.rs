@@ -1,18 +1,35 @@
-use mintley::os::apps::{
-    AppId, Command, Failure, LOAD_CHUNK_BYTES, MAX_MODULE_BYTES, Report, UserAppId,
-};
+use crate::reports::{self, Event};
+use mintley::os::apps::{AppId, Command, Failure, GuestLaunch, GuestReport, Report, UserAppId};
+use mintley::os::package::Upload;
 
+pub(crate) mod access;
+mod interactive;
+mod io;
+mod jobs;
 pub(super) mod store;
 mod wasm;
 
 use self::store::AppStore;
-use crate::os::Preferences;
-use mintley::os::app_ui;
 
-pub(super) fn run_background(image: &[u8]) -> Result<i32, Failure> {
-    let output = wasm::run(image, false)?;
+pub(super) fn run_background(store: &AppStore, id: UserAppId) -> Result<i32, Failure> {
+    let app = store
+        .load_installed(id)
+        .map_err(|_| Failure::Storage)?
+        .ok_or(Failure::Unavailable)?;
+    let output = wasm::run(&app.image, false)?;
     if let Some(toast) = &output.toast {
-        crate::report!("{}", app_ui::Report::Toast(toast));
+        let request = mintley::api::request::Request::new(
+            1,
+            mintley::api::Permission::Notifications,
+            toast.text().as_bytes(),
+        )
+        .ok_or(Failure::Invalid)?;
+        store
+            .with_subject(id, app.subject(), || {
+                Ok(access::execute(app.subject(), &request, false))
+            })
+            .map_err(|_| Failure::Unavailable)?
+            .map_err(|_| Failure::Protected)?;
     }
     Ok(output.value)
 }
@@ -20,30 +37,32 @@ pub(super) fn run_background(image: &[u8]) -> Result<i32, Failure> {
 #[cfg(not(feature = "trmnl-x"))]
 const MAX_LINE_BYTES: usize = 200;
 
-pub struct BundledApp<'a> {
-    pub id: &'a str,
-    pub wasm: &'a [u8],
-}
-
-struct Transfer {
-    id: UserAppId,
-    expected: usize,
-    image: Vec<u8>,
+fn now_ms() -> u64 {
+    unsafe { esp_idf_sys::esp_timer_get_time() as u64 / 1000 }
 }
 
 pub struct AppHost {
+    workers: io::Pool,
+    interaction: interactive::Interaction,
+    jobs: jobs::Jobs,
     store: Option<AppStore>,
     #[cfg(not(feature = "trmnl-x"))]
     line: [u8; MAX_LINE_BYTES],
     #[cfg(not(feature = "trmnl-x"))]
     length: Option<usize>,
-    transfer: Option<Transfer>,
-    foreground: Option<UserAppId>,
+    transfer: Upload,
+    foreground: Option<(UserAppId, Option<GuestLaunch>)>,
     minute: Option<u16>,
 }
 
 impl AppHost {
-    pub fn open(bundled_apps: &[BundledApp<'_>]) -> Self {
+    /// Only the main loop can enqueue calls on either pool. Check both even
+    /// after a service stops and discards its pending response.
+    pub(crate) fn io_idle(&self) -> bool {
+        self.workers.is_idle() && self.jobs.io_idle()
+    }
+
+    pub fn open() -> Self {
         let store = AppStore::open()
             .inspect_err(|error| eprintln!("App storage: {error}"))
             .ok();
@@ -52,47 +71,19 @@ impl AppHost {
         {
             eprintln!("App launchers: {error}");
         }
-        let host = Self {
+        Self {
+            workers: io::Pool::new("app-io", 16 * 1024),
+            interaction: interactive::Interaction::default(),
+            jobs: jobs::Jobs::new(),
             store,
             #[cfg(not(feature = "trmnl-x"))]
             line: [0; MAX_LINE_BYTES],
             #[cfg(not(feature = "trmnl-x"))]
             length: None,
-            transfer: None,
+            transfer: Upload::default(),
             foreground: None,
             minute: None,
-        };
-        if !bundled_apps.is_empty()
-            && let Err(error) = host.provision_bundled_apps(bundled_apps)
-        {
-            eprintln!("Default apps: {}", error.message());
         }
-        host
-    }
-
-    fn provision_bundled_apps(&self, packages: &[BundledApp<'_>]) -> Result<(), Failure> {
-        let prefs = Preferences::open("mintley").map_err(|_| Failure::Storage)?;
-        let key = "bundled_apps";
-        if prefs
-            .key(key)
-            .get::<u8>()
-            .map_err(|_| Failure::Storage)?
-            .is_some()
-        {
-            return Ok(());
-        }
-        let store = self.store()?;
-        for package in packages {
-            let id = UserAppId::parse(package.id).ok_or(Failure::Invalid)?;
-            if self.image(id)?.is_none() {
-                store.install(id, package.wasm)?;
-            }
-        }
-        prefs
-            .key(key)
-            .set(1u8)
-            .map(|_| ())
-            .map_err(|_| Failure::Storage)
     }
 
     #[cfg(not(feature = "trmnl-x"))]
@@ -106,10 +97,11 @@ impl AppHost {
         }
         self.minute = Some(minute);
         wasm::set_minute(minute);
-        if let Some(id) = self.foreground
-            && self.transfer.is_none()
+        if let Some((id, launch)) = self.foreground
+            && self.interaction.visible() == Some(id)
+            && !self.transfer.active()
         {
-            publish(self.run_foreground(id));
+            self.launch(id, launch, false);
         }
     }
 
@@ -138,10 +130,13 @@ impl AppHost {
                 if line.is_some_and(|line| handle_service(line, asleep)) {
                     return true;
                 }
+                if !asleep && line.is_some_and(|line| self.access_command(line)) {
+                    return true;
+                }
                 if let Some(command) = line.and_then(mintley::os::apps::decode_command) {
                     self.dispatch(command, asleep);
                 } else {
-                    self.transfer = None;
+                    self.transfer.cancel();
                     publish(Err(Failure::Transfer));
                 }
             }
@@ -156,116 +151,75 @@ impl AppHost {
     }
 
     pub fn dispatch(&mut self, command: Command<'_>, asleep: bool) {
-        let result = self.execute(command, asleep);
+        match command {
+            Command::Launch(launch) => return self.dispatch_guest(launch.id, Some(launch), asleep),
+            #[cfg(not(feature = "trmnl-x"))]
+            Command::Run(id) => return self.dispatch_guest(id, None, asleep),
+            #[cfg(feature = "trmnl-x")]
+            Command::Run(_) => return,
+            _ => (),
+        }
+        let result = self.execute(command);
         publish(result);
         #[cfg(not(feature = "trmnl-x"))]
-        if matches!(result, Ok(Report::Installed | Report::Removed)) {
+        if matches!(result, Ok(Report::Installed))
+            || matches!(command, Command::Uninstall(AppId::User(_)))
+        {
             self.report_status();
         }
     }
 
-    fn execute(&mut self, command: Command<'_>, asleep: bool) -> Result<Report, Failure> {
+    fn dispatch_guest(&mut self, id: UserAppId, launch: Option<GuestLaunch>, asleep: bool) {
+        if asleep || self.transfer.active() {
+            return reports::guest(launch, GuestReport::Rejected(Failure::Unavailable));
+        }
+        reports::guest(launch, GuestReport::Running);
+        self.launch(id, launch, true);
+    }
+
+    fn execute(&mut self, command: Command<'_>) -> Result<Report, Failure> {
         match command {
             Command::Catalog => self.catalog(),
             Command::Begin(id, expected) => {
-                self.transfer = None;
-                if !(1..=MAX_MODULE_BYTES).contains(&expected) {
-                    return Err(Failure::Transfer);
-                }
-                let mut image = Vec::new();
-                image
-                    .try_reserve_exact(expected)
-                    .map_err(|_| Failure::Memory)?;
-                self.transfer = Some(Transfer {
-                    id,
-                    expected,
-                    image,
-                });
+                self.transfer.begin(id, expected)?;
                 Ok(Report::Received(0))
             }
-            Command::Data(encoded) => self.receive(encoded),
+            Command::Data(encoded) => self.transfer.receive(encoded).map(Report::Received),
             Command::Commit => {
-                let transfer = self.transfer.take().ok_or(Failure::Transfer)?;
-                if transfer.image.len() != transfer.expected {
-                    return Err(Failure::Transfer);
-                }
-                self.store()?.install(transfer.id, &transfer.image)?;
+                let (id, image) = self.transfer.finish()?;
+                self.store()?.install(id, &image)?;
+                self.packages_changed();
                 Ok(Report::Installed)
             }
             Command::Cancel => {
-                self.transfer = None;
+                self.transfer.cancel();
                 Ok(Report::Canceled)
             }
-            Command::Run(_) if asleep || self.transfer.is_some() => Err(Failure::Unavailable),
-            Command::Run(id) => {
-                crate::report!("{}", Report::Running);
-                self.run_foreground(id)
-            }
+            Command::Launch(_) | Command::Run(_) => Err(Failure::Unavailable),
             Command::Close => {
-                self.foreground = None;
+                self.close_guest();
                 Ok(Report::Closed)
             }
             Command::Uninstall(app) if app.is_system() => Err(Failure::Protected),
             Command::Uninstall(AppId::User(id)) => {
-                self.transfer = None;
-                self.store()?.remove(id).map_err(|_| Failure::Storage)?;
-                if self.foreground == Some(id) {
+                self.transfer.cancel();
+                // A failed cleanup may already have hidden the package behind
+                // its durable removal marker. Cancel the old instance either way.
+                let result = self.store()?.remove(id);
+                self.invalidate(id);
+                if self.foreground.is_some_and(|(active, _)| active == id) {
                     self.foreground = None;
                 }
-                Ok(Report::Removed)
+                result
+                    .map(|()| Report::Removed)
+                    .map_err(|_| Failure::Storage)
             }
             Command::Uninstall(_) => Err(Failure::Protected),
         }
     }
 
-    fn run_foreground(&mut self, id: UserAppId) -> Result<Report, Failure> {
-        self.foreground = None;
-        let image = self.image(id)?.ok_or(Failure::Unavailable)?;
-        Ok(match wasm::run(&image, true) {
-            Ok(output) => {
-                if let Some(page) = &output.page {
-                    crate::report!("{}", app_ui::Report::Page(page));
-                    if output.reads_time && output.value == 0 {
-                        self.foreground = Some(id);
-                    }
-                }
-                if let Some(toast) = &output.toast {
-                    crate::report!("{}", app_ui::Report::Toast(toast));
-                }
-                Report::Result(output.value)
-            }
-            Err(reason) => Report::Fault(reason),
-        })
-    }
-
-    fn receive(&mut self, encoded: &str) -> Result<Report, Failure> {
-        let mut transfer = self.transfer.take().ok_or(Failure::Transfer)?;
-        let count = encoded.len() / 2;
-        if count == 0
-            || count > LOAD_CHUNK_BYTES
-            || encoded.len() % 2 != 0
-            || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || count > transfer.expected - transfer.image.len()
-        {
-            return Err(Failure::Transfer);
-        }
-        for offset in (0..encoded.len()).step_by(2) {
-            transfer.image.push(
-                u8::from_str_radix(&encoded[offset..offset + 2], 16)
-                    .map_err(|_| Failure::Transfer)?,
-            );
-        }
-        let received = transfer.image.len();
-        self.transfer = Some(transfer);
-        Ok(Report::Received(received))
-    }
-
     fn store(&self) -> Result<&AppStore, Failure> {
         self.store.as_ref().ok_or(Failure::Storage)
-    }
-
-    fn image(&self, id: UserAppId) -> Result<Option<Vec<u8>>, Failure> {
-        self.store()?.load(id).map_err(|_| Failure::Storage)
     }
 
     pub fn installed(&self) -> Result<Vec<UserAppId>, Failure> {
@@ -274,14 +228,14 @@ impl AppHost {
 
     fn catalog(&self) -> Result<Report, Failure> {
         let catalog = self.installed()?;
-        crate::report!("{}", Report::CatalogStart(catalog.len()));
+        reports::publish(Event::App(Report::CatalogStart(catalog.len())));
         for id in catalog {
-            crate::report!("{}", Report::CatalogEntry(id));
+            reports::publish(Event::App(Report::CatalogEntry(id)));
         }
         Ok(Report::CatalogEnd)
     }
 }
 
 fn publish(result: Result<Report, Failure>) {
-    crate::report!("{}", result.unwrap_or_else(Report::Rejected));
+    reports::publish(Event::App(result.unwrap_or_else(Report::Rejected)));
 }

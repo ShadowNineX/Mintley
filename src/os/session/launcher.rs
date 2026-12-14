@@ -1,22 +1,17 @@
-use crate::os::apps::{AppId, Report, UserAppId};
+use crate::os::apps::{AppId, GuestReport, Report, UserAppId};
 
-use crate::ui::{AppCard, AppCardKind, AppTile};
+use crate::ui::AppTile;
 
 const COLUMNS: usize = 3;
 const APPS_PER_PAGE: usize = 2 * COLUMNS;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum Action {
-    Open(AppId),
-    Apps,
-}
-
 #[derive(Default)]
 pub struct Launcher {
     apps: Vec<UserAppId>,
+    builtins: Vec<(UserAppId, String)>,
     catalog: Option<(usize, Vec<UserAppId>)>,
     busy: bool,
-    home_focus: usize,
+    guest_busy: bool,
     app_focus: usize,
     status: String,
 }
@@ -48,16 +43,15 @@ impl Launcher {
                 self.set_apps(apps);
             }
             Report::Received(0) => self.set_busy("Installing app…"),
-            Report::Received(_) | Report::Closed => return false,
+            Report::Received(_)
+            | Report::Closed
+            | Report::Running
+            | Report::Result(_)
+            | Report::Fault(_) => return false,
             Report::Canceled => self.finish("Installation canceled".into()),
             Report::Installed => self.finish("App installed".into()),
             Report::Removed => self.finish("App removed".into()),
-            Report::Running => self.set_busy("Running app…"),
-            Report::Result(0) => self.finish(String::new()),
-            Report::Result(value) => self.finish(format!("App finished with result {value}")),
-            Report::Fault(reason) | Report::Rejected(reason) => {
-                self.finish(reason.message().into());
-            }
+            Report::Rejected(reason) => self.finish(reason.message().into()),
         }
         true
     }
@@ -65,6 +59,9 @@ impl Launcher {
     fn set_apps(&mut self, apps: Vec<UserAppId>) {
         let selected = self.app_at(self.app_focus);
         self.apps = apps;
+        self.apps.extend(self.builtins.iter().map(|(id, _)| *id));
+        self.apps.sort_unstable();
+        self.apps.dedup();
         if let Some(AppId::User(id)) = selected {
             let system_count = AppId::SYSTEM.len();
             self.app_focus = self.apps.iter().position(|&app| app == id).map_or_else(
@@ -74,70 +71,96 @@ impl Launcher {
         }
     }
 
+    pub fn register_builtin(&mut self, id: UserAppId, title: String) -> bool {
+        if self.contains(id) || title.trim().is_empty() {
+            return false;
+        }
+        self.builtins.push((id, title));
+        self.apps.push(id);
+        self.apps.sort_unstable();
+        true
+    }
+    pub fn is_builtin(&self, id: UserAppId) -> bool {
+        self.builtins.iter().any(|(item, _)| *item == id)
+    }
+    fn builtin_title(&self, id: UserAppId) -> Option<&str> {
+        self.builtins
+            .iter()
+            .find(|(item, _)| *item == id)
+            .map(|(_, title)| title.as_str())
+    }
     fn finish(&mut self, status: String) {
         self.busy = false;
         self.status = status;
     }
 
+    pub fn guest(&mut self, report: GuestReport) {
+        match report {
+            GuestReport::Running => {
+                self.guest_busy = true;
+                if !self.busy {
+                    self.status.clear();
+                }
+            }
+            GuestReport::Result(0) => self.finish_guest(String::new()),
+            GuestReport::Result(value) => {
+                self.finish_guest(format!("App finished with result {value}"))
+            }
+            GuestReport::Fault(reason) | GuestReport::Rejected(reason) => {
+                self.finish_guest(reason.message().into());
+            }
+            GuestReport::Closed => self.cancel_guest(),
+        }
+    }
+
+    fn finish_guest(&mut self, status: String) {
+        self.cancel_guest();
+        if !self.busy {
+            self.status = status;
+        }
+    }
+
+    pub fn cancel_guest(&mut self) {
+        self.guest_busy = false;
+    }
+
+    pub fn startup_failed(&mut self) {
+        self.finish_guest("Startup app unavailable".into());
+    }
     pub fn set_busy(&mut self, message: &str) {
         self.busy = true;
         self.status = message.into();
     }
 
     pub fn status(&self) -> &str {
-        &self.status
-    }
-
-    pub fn move_home_focus(&mut self, direction: i32) {
-        self.home_focus = (self.home_focus as i32 + direction)
-            .rem_euclid((AppId::SYSTEM.len() + 1) as i32) as usize;
-    }
-
-    pub fn home_edge(&mut self, direction: i32) {
-        self.home_focus = if direction < 0 {
-            0
+        if self.guest_busy && !self.busy {
+            "Running app…"
         } else {
-            AppId::SYSTEM.len()
-        };
-    }
-
-    pub fn home_focus(&self) -> i32 {
-        self.home_focus as i32
-    }
-
-    pub fn home_action(&self) -> Action {
-        AppId::SYSTEM
-            .get(self.home_focus)
-            .copied()
-            .map_or(Action::Apps, Action::Open)
-    }
-
-    pub fn home_entries(&self) -> Vec<AppCard> {
-        AppId::SYSTEM
-            .into_iter()
-            .map(|app| {
-                let kind = match app {
-                    AppId::FocusTimer => AppCardKind::Timer,
-                    AppId::Settings => AppCardKind::Settings,
-                    AppId::Trmnl => AppCardKind::Trmnl,
-                    AppId::User(_) => unreachable!("only system apps have Home shortcuts"),
-                };
-                (app.title().to_owned(), kind)
-            })
-            .chain([("Apps".to_owned(), AppCardKind::Apps)])
-            .enumerate()
-            .map(|(index, (label, kind))| AppCard {
-                label: label.into(),
-                kind,
-                action: index as i32,
-            })
-            .collect()
+            &self.status
+        }
     }
 
     pub fn app_count(&self) -> usize {
         AppId::SYSTEM.len() + self.apps.len()
     }
 
+    pub fn startup_apps(&self) -> impl Iterator<Item = AppId> + '_ {
+        AppId::SYSTEM
+            .into_iter()
+            .chain(self.apps.iter().copied().map(AppId::User))
+    }
+    pub fn startup_label(&self, app: AppId) -> String {
+        match app {
+            AppId::User(id) => self
+                .builtin_title(id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| app_label(app)),
+            _ => app.title().to_owned(),
+        }
+    }
+    pub fn installed_apps(&self) -> impl Iterator<Item = UserAppId> + '_ {
+        self.apps.iter().copied().filter(|id| !self.is_builtin(*id))
+    }
     pub fn contains(&self, id: UserAppId) -> bool {
         self.apps.binary_search(&id).is_ok()
     }
@@ -183,7 +206,9 @@ impl Launcher {
     }
 
     pub fn can_open(&self) -> bool {
-        !self.busy || self.focused_app().is_system()
+        !(self.busy || self.guest_busy)
+            || self.focused_app().is_system()
+            || matches!(self.focused_app(), AppId::User(id) if self.is_builtin(id))
     }
 
     pub fn page(&self) -> (usize, usize) {
@@ -200,8 +225,16 @@ impl Launcher {
             .filter_map(|index| {
                 let app = self.app_at(index)?;
                 Some(AppTile {
-                    label: app_label(app).into(),
-                    system: app.is_system(),
+                    label: match app {
+                        AppId::User(id) => self
+                            .builtin_title(id)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| app_label(app)),
+                        _ => app_label(app),
+                    }
+                    .into(),
+                    system: app.is_system()
+                        || matches!(app, AppId::User(id) if self.is_builtin(id)),
                     action: index as i32,
                 })
             })

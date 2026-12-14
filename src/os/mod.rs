@@ -6,17 +6,15 @@ pub mod completion;
 pub mod display;
 pub mod filesystem;
 pub mod history;
+pub mod home;
 pub mod keyboard;
 pub mod navigation;
-pub mod package;
+pub mod permissions;
 pub mod power;
 pub mod preferences;
 pub mod radio;
-pub mod resources;
 pub mod runtime;
-#[cfg(feature = "ui")]
-pub mod session;
-pub mod status;
-pub mod timer;
+pub mod supervisor;
 pub mod touch;
-pub mod wire;
+
+pub use mintley_api::native::{resources, ssh, status};

@@ -7,17 +7,40 @@ export global Ink {
 
 export global Navigation {
     in-out property <bool> hidden: false;
+    in-out property <length> bar-height;
+    in property <image> focus-arrow;
+}
+
+export component FocusMarker inherits Rectangle {
+    in property <bool> active;
+    width: 20px;
+    height: 40px;
+    background: white;
+    Image {
+        visible: root.active;
+        source: Navigation.focus-arrow;
+        image-rendering: pixelated;
+    }
 }
 
 export component TouchFooter inherits Rectangle {
+    height: Navigation.bar-height;
     visible: !Navigation.hidden;
+    in property <length> inset: 132px;
     in property <[{ label: string, enabled: bool }]> zones;
     in property <length> label-size: 45px;
 
+    divider := Rectangle {
+        x: root.inset; y: 0px;
+        width: root.width - 2 * self.x;
+        height: 3px;
+        background: Ink.rule;
+    }
     for zone[index] in root.zones : Text {
         x: index * self.width;
         width: root.width / 3;
-        height: parent.height;
+        y: divider.height;
+        height: root.height - self.y;
         text: zone.label;
         font-size: root.label-size;
         font-weight: 700;

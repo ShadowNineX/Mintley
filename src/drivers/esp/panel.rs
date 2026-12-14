@@ -1,6 +1,7 @@
 //! TRMNL X panel and the I/O expander shared with its ESP32-C5.
 
 mod power;
+mod scanout;
 
 use embedded_graphics::{
     pixelcolor::{Gray4, GrayColor},
@@ -8,8 +9,9 @@ use embedded_graphics::{
 };
 use esp_idf_sys::{self as sys, EspError, fastepd as epd};
 use mintley::drivers::display::{
-    DisplayDriver, FrameUpdate, GRAY_PASSES, HEIGHT, PARTIAL_PASSES, Refresh, RefreshPolicy, WIDTH,
-    gray4::{self, FRAME_BYTES, MASK_BYTES},
+    DisplayDriver, FrameUpdate, GRAY_PASSES, HEIGHT, Refresh, RefreshPolicy, WIDTH,
+    gray4::{self, FRAME_BYTES},
+    scan,
 };
 use std::{ptr, slice, sync::Mutex};
 
@@ -19,6 +21,8 @@ const INVALID_STATE: EspError =
 const NO_MEMORY: EspError = EspError::from_infallible::<{ sys::ESP_ERR_NO_MEM as i32 }>();
 const GRAY_TABLE: &[u8; 16 * GRAY_PASSES as usize] =
     include_bytes!(concat!(env!("OUT_DIR"), "/graytable.bin"));
+const LINE_PADDING: usize = 44;
+const DMA_STRIDE: usize = scan::ROW_BYTES + LINE_PADDING;
 
 // FastEPD owns process-global LCD, lookup table and I2C handles. Take it once
 // per boot. Serialize modem access with every panel operation using the bus.
@@ -83,21 +87,33 @@ impl Panel {
         }
         if (state.native_width, state.native_height) != (WIDTH as i32, HEIGHT as i32)
             || state.iVCOM != -1100
+            || state.iFlags != epd::BB_PANEL_FLAG_MIRROR_X as i32
+            || state.panelDef.iLinePadding != LINE_PADDING as i32
+            || state.panelDef.bus_speed != 26_666_666
             || state.panelDef.bus_width != 16
             || state.panelDef.ioPWR_Good != 14
         {
             return Err(INVALID_STATE);
         }
-        state.iPartialPasses = PARTIAL_PASSES.into();
-        state.iFullPasses = 3;
-        check(unsafe { epd::bbepSetMode(state, epd::BB_MODE_4BPP as i32) })?;
-        // FastEPD retains the pointer. The stock X table lives for all of boot.
-        check(unsafe { epd::bbepSetCustomMatrix(state, GRAY_TABLE.as_ptr(), GRAY_TABLE.len()) })?;
+        // FastEPD allocates two rows but only one complete padding region.
+        // Keep both aligned 512-byte submissions disjoint, including their
+        // trailing clocks. No transfer has been started at this point.
+        // SAFETY: dma_buf is an independent heap_caps allocation owned by
+        // this state. Drop releases whichever allocation remains installed.
+        unsafe {
+            let rows = sys::heap_caps_aligned_alloc(16, 2 * DMA_STRIDE, sys::MALLOC_CAP_DMA);
+            if rows.is_null() {
+                return Err(NO_MEMORY);
+            }
+            sys::heap_caps_free(state.dma_buf.cast());
+            state.dma_buf = rows.cast();
+            state.dma_buf.write_bytes(0, 2 * DMA_STRIDE);
+        }
         // Initialize both nibbles before any single-pixel writes can read them.
         unsafe { state.pCurrent.write_bytes(0xff, FRAME_BYTES) };
         power::configure()?;
         // FastEPD's pPrevious is inside pCurrent in 4-bit mode. Keep our
-        // own last frame and reuse it as scratch while the panel is busy.
+        // own reference frame for differential scanout.
         panel
             .last
             .try_reserve_exact(FRAME_BYTES)
@@ -116,50 +132,45 @@ impl Panel {
         self.interactive = interactive;
     }
 
-    pub fn settle(&mut self) -> Result<(), EspError> {
-        if let Some(mode) = self.refresh.settle() {
-            let _guard = ready()?;
-            self.full(mode)?;
-        }
-        Ok(())
+    pub fn set_marker_erase(&mut self, passes: u8) -> bool {
+        let Some(erase) = mintley::drivers::display::MarkerErase::new(passes) else {
+            return false;
+        };
+        self.refresh.set_marker_erase(erase);
+        true
     }
 
-    fn fast(&mut self) -> Result<(), EspError> {
+    pub fn settle(&mut self) -> Result<(), EspError> {
+        let Some(mode) = self.refresh.settle() else {
+            return Ok(());
+        };
+        let _guard = ready()?;
+        let result = if mode == Refresh::Regional {
+            scanout::calibrated(&mut self.state, true, Some(self.refresh.regions()))
+        } else {
+            self.full(mode)
+        };
+        if result.is_err() {
+            self.refresh.reset_history();
+            self.last.clear();
+        }
+        result
+    }
+
+    fn fast(&mut self, mode: Refresh) -> Result<(), EspError> {
         let state = &mut self.state;
+        // SAFETY: Panel::open verified the X geometry. These are independent
+        // Gray4 and 2-bit buffers allocated by bbepSetPanelSize.
         let frame = unsafe { slice::from_raw_parts(state.pCurrent, FRAME_BYTES) };
-        let planes = unsafe { slice::from_raw_parts_mut(state.pTemp, MASK_BYTES * 2) };
-        if !gray4::preview(&self.last, frame, planes) {
+        let drive = unsafe { slice::from_raw_parts_mut(state.pTemp, scan::FRAME_BYTES) };
+        if !scan::encode(&self.last, frame, mode, drive) {
             return Ok(());
         }
-        // FastEPD uses pTemp for its transition LUT. Reuse the old frame
-        // for its simultaneous old/new planes, retaining pCurrent at 4 bpp.
-        self.last[..planes.len()].copy_from_slice(planes);
-        let result = power::on(state).and_then(|()| {
-            let mut view = *state;
-            view.mode = epd::BB_MODE_1BPP as u8;
-            view.prev_mode = view.mode;
-            let (before, after) = self.last.split_at_mut(MASK_BYTES);
-            view.pPrevious = before.as_mut_ptr();
-            view.pCurrent = after.as_mut_ptr();
-            check(unsafe { epd::bbepPartialUpdate(&mut view, true, 0, HEIGHT as i32 - 1) })
-        });
-        result.and(power::off(state))
+        scanout::partial(state, drive, mode)
     }
 
     fn full(&mut self, mode: Refresh) -> Result<(), EspError> {
-        // Use the stock full black/white clean when a preview settles.
-        // A selective erase left the old Settings list visible on the X.
-        let clear = if mode == Refresh::SlowClear {
-            epd::CLEAR_SLOW
-        } else {
-            epd::CLEAR_FAST
-        };
-        let state = &mut self.state;
-        let result = power::on(state).and_then(|()| {
-            check(unsafe { epd::bbepFullUpdate(state, clear as i32, false, ptr::null_mut()) })
-        });
-        result.and(power::off(state))?;
-        Ok(())
+        scanout::calibrated(&mut self.state, mode == Refresh::SlowClear, None)
     }
 }
 
@@ -246,13 +257,13 @@ impl DisplayDriver for Panel {
             return Ok(false);
         };
         let _guard = ready()?;
-        let result = if mode == Refresh::Partial {
-            self.fast()
+        let result = if mode.partial_passes().is_some() {
+            self.fast(mode)
         } else {
             self.full(mode)
         };
         if let Err(error) = result {
-            self.refresh = RefreshPolicy::default();
+            self.refresh.reset_history();
             self.last.clear();
             return Err(error);
         }

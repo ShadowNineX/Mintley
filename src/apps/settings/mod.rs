@@ -1,3 +1,4 @@
+mod app;
 mod password;
 mod storage;
 #[cfg(test)]
@@ -5,9 +6,10 @@ mod storage;
 mod tests;
 mod view;
 
-pub use crate::os::radio::{Command, Phase, Radio, Report};
-use crate::os::radio::{Item, Network};
-use crate::os::{apps::AppId, navigation::NavigationInput as Input, touch::Zone};
+pub use mintley_api::native::radio::{Command, Phase, Radio, Report};
+use mintley_api::native::radio::{Item, Network};
+pub use mintley_api::native::settings::Navigation;
+use mintley_api::native::{apps::AppId, navigation::NavigationInput as Input, ssh, touch::Zone};
 use password::Password;
 use view::control;
 
@@ -17,14 +19,21 @@ const WIFI: i32 = 1;
 const BLE: i32 = 2;
 const SCAN: i32 = 3;
 const DISCONNECT: i32 = 4;
-const PREVIOUS: i32 = 5;
-const NEXT: i32 = 6;
+const PAIR: i32 = 5;
+const FORGET_PAIRINGS: i32 = 6;
 const SYSTEM: i32 = 7;
 const POWER: i32 = 8;
 const FORGET: i32 = 9;
 const FIRST_RESULT: i32 = 10;
 const STORAGE: i32 = 100;
 const NAVIGATION: i32 = 101;
+const APPS: i32 = 102;
+const STARTUP: i32 = 103;
+const HOME_SCREEN: i32 = 104;
+const SSH: i32 = 105;
+const SSH_RESET: i32 = 106;
+const TIME_FORMAT: i32 = 107;
+const HOSTNAME: i32 = 108;
 const APP_SETTINGS: i32 = 200;
 
 pub struct Settings {
@@ -33,14 +42,18 @@ pub struct Settings {
     radio: Radio,
     in_menu: bool,
     available: bool,
-    pub(crate) flash_mode: bool,
-    pub(crate) navigation_hidden: bool,
+    pub flash_mode: bool,
+    pub navigation_hidden: bool,
+    pub twelve_hour: bool,
+    pub hostname: String,
+    pub startup_label: String,
+    pub ssh_state: ssh::State,
     focus: i32,
     page: usize,
     password: Option<Password>,
     wifi_saved: bool,
     confirm_forget: bool,
-    pub(crate) resources: Option<crate::os::resources::Resources>,
+    pub resources: Option<mintley_api::native::resources::Resources>,
 }
 
 impl Default for Settings {
@@ -53,6 +66,10 @@ impl Default for Settings {
             available: true,
             flash_mode: false,
             navigation_hidden: false,
+            twelve_hour: false,
+            hostname: "Mintley".into(),
+            startup_label: "Home".into(),
+            ssh_state: ssh::State::Off,
             focus: WIFI,
             page: 0,
             password: None,
@@ -63,18 +80,15 @@ impl Default for Settings {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub enum Navigation {
-    None,
-    Back,
-    ConfirmFlash,
-    HideNavigation(bool),
-    Storage,
-    Open(AppId),
-    Command(Command),
-}
-
 impl Settings {
+    /// Most recent connectable BLE scan entries; this never starts a scan.
+    pub fn connectable_ble_peers(&self) -> impl Iterator<Item = &Item> {
+        self.ble
+            .entries
+            .iter()
+            .filter(|item| self.ble.phase != Phase::Scanning && item.connectable)
+    }
+
     /// Navigation stays in the app until it needs a service or its parent.
     pub fn input(&mut self, input: Input) -> Navigation {
         if !input.activates() {
@@ -89,16 +103,57 @@ impl Settings {
             if self.flash_mode && self.focus == SYSTEM && input.activates() {
                 return Navigation::ConfirmFlash;
             }
+            if self.focus == SSH_RESET
+                && input.activates()
+                && self.available
+                && matches!(self.ssh_state, ssh::State::Off | ssh::State::NeedsKey)
+            {
+                return Navigation::SshReset;
+            }
+            if self.focus == SSH && input.activates() && self.available {
+                return match self.ssh_state {
+                    ssh::State::Off | ssh::State::Failed => Navigation::Ssh(true),
+                    ssh::State::NeedsKey => Navigation::SshSetup,
+                    ssh::State::Starting | ssh::State::On => Navigation::Ssh(false),
+                    ssh::State::Stopping => Navigation::None,
+                };
+            }
+            if self.focus == HOME_SCREEN && input.activates() {
+                return Navigation::HomeScreen;
+            }
+            if self.focus == STARTUP && input.activates() {
+                return Navigation::Startup;
+            }
+            if self.focus == APPS && input.activates() {
+                return Navigation::AppsPermissions;
+            }
             if self.focus == STORAGE && input.activates() {
                 return Navigation::Storage;
             }
             if self.focus == NAVIGATION && input.activates() {
                 return Navigation::HideNavigation(!self.navigation_hidden);
             }
+            if self.focus == TIME_FORMAT && input.activates() {
+                return Navigation::SetTwelveHour(!self.twelve_hour);
+            }
+            if self.focus == HOSTNAME && input.activates() {
+                return Navigation::Hostname;
+            }
             if input.activates()
                 && let Some(app) = self.selected_app_settings()
             {
                 return Navigation::Open(app);
+            }
+        }
+        if !self.in_menu
+            && !self.typing()
+            && input.activates()
+            && self.radio_actions().any(|action| action == self.focus)
+        {
+            match self.focus {
+                PAIR => return Navigation::PairDevice,
+                FORGET_PAIRINGS => return Navigation::ForgetPairings,
+                _ => {}
             }
         }
         let command = match input {
@@ -146,7 +201,7 @@ impl Settings {
         self.password.is_some()
     }
 
-    pub(crate) fn at_root(&self) -> bool {
+    pub fn at_root(&self) -> bool {
         self.in_menu && !self.typing()
     }
 
@@ -161,7 +216,7 @@ impl Settings {
         self.fix_focus();
     }
 
-    pub(crate) fn open_wifi(&mut self) {
+    pub fn open_wifi(&mut self) {
         self.open();
         self.activate(WIFI);
     }
@@ -176,6 +231,14 @@ impl Settings {
             self.fix_focus();
         }
         None
+    }
+
+    pub fn wifi_address(&self) -> Option<std::net::Ipv4Addr> {
+        if self.available && !self.wifi.off && self.wifi.phase == Phase::Connected {
+            self.wifi.station_ip
+        } else {
+            None
+        }
     }
 
     pub fn radio_summaries(&self) -> (String, String) {
@@ -198,6 +261,7 @@ impl Settings {
 
     pub fn update(&mut self, report: Report) -> bool {
         let radio = match report {
+            Report::Pairing(..) | Report::PairingEnded(_) => return false,
             Report::WifiSaved(saved) => {
                 self.wifi_saved = saved;
                 self.confirm_forget = false;
@@ -266,10 +330,12 @@ impl Settings {
                 if self.radio == radio {
                     self.page = 0;
                 }
-                radio
+                // Both drivers send this immediately before Scanning.
+                return false;
             }
             Report::Entry(radio, item) => {
-                if !self.network_mut(radio).update_entry(radio, item) {
+                let network = self.network_mut(radio);
+                if !network.update_entry(radio, item) || network.phase == Phase::Scanning {
                     return false;
                 }
                 radio
@@ -277,11 +343,16 @@ impl Settings {
             Report::Status(radio, state, detail) => {
                 let network = self.network_mut(radio);
                 let was_scanning = network.phase == Phase::Scanning;
-                network.power_notice.clear();
-                network.phase = state;
-                network.detail = detail;
-                if matches!(network.phase, Phase::Idle | Phase::Error) {
-                    network.selected_name = None;
+                let repeated_scan = was_scanning
+                    && state == Phase::Scanning
+                    && network.detail == detail
+                    && network.power_notice.is_empty();
+                if was_scanning && matches!(state, Phase::Idle | Phase::Error) {
+                    network.entries.clear();
+                }
+                network.set_status(radio, state, detail);
+                if repeated_scan {
+                    return false;
                 }
                 if self.radio == radio {
                     if was_scanning && !self.in_menu && state == Phase::Ready {
@@ -306,12 +377,34 @@ impl Settings {
         if self.typing() {
             return Some(Command::MoveKey(direction));
         }
-        let actions = self.actions();
-        let index = actions
-            .iter()
-            .position(|&action| action == self.focus)
-            .unwrap_or_default();
-        self.focus = actions[(index as i32 + direction).rem_euclid(actions.len() as i32) as usize];
+        let controls = if self.in_menu {
+            self.actions()
+        } else {
+            self.radio_actions().collect()
+        };
+        let entries = if self.in_menu {
+            0
+        } else {
+            self.browsable_result_count()
+        };
+        // Move through all results in scan order, including across page edges.
+        // The fixed controls appear on every page but take one place in the cycle.
+        let index = self.result_index(entries).map_or_else(
+            || {
+                controls
+                    .iter()
+                    .position(|&action| action == self.focus)
+                    .unwrap_or_default()
+            },
+            |result| controls.len() + result,
+        );
+        let total = controls.len() + entries;
+        let next = (index as i64 + i64::from(direction)).rem_euclid(total as i64) as usize;
+        if let Some(&action) = controls.get(next) {
+            self.focus = action;
+        } else {
+            self.focus_result(next - controls.len());
+        }
         None
     }
 
@@ -322,9 +415,24 @@ impl Settings {
         if self.in_menu {
             return self.move_focus(direction);
         }
-        let last = self.network(self.radio).entries.len().saturating_sub(1) / PAGE_SIZE;
-        self.page = (self.page as i32 + direction).clamp(0, last as i32) as usize;
-        self.fix_focus();
+        let visible = self.visible_results().len();
+        let last = visible.saturating_sub(1) / PAGE_SIZE;
+        let page = self
+            .page
+            .saturating_add_signed(direction as isize)
+            .min(last);
+        if page != self.page {
+            let entries = self.browsable_result_count();
+            if entries > 0 {
+                let offset = self
+                    .result_index(entries)
+                    .map_or(0, |result| result % PAGE_SIZE);
+                self.focus_result((page * PAGE_SIZE + offset).min(entries - 1));
+            } else {
+                self.page = page;
+                self.fix_focus();
+            }
+        }
         None
     }
 
@@ -388,18 +496,22 @@ impl Settings {
                 let network = self.network_mut(self.radio);
                 network.phase = Phase::Scanning;
                 network.detail.clear();
+                self.page = 0;
                 Some(Command::Scan(self.radio))
             }
+            PAIR | FORGET_PAIRINGS => None,
             DISCONNECT => Some(Command::Disconnect(self.radio)),
             FORGET => {
                 self.confirm_forget = !self.confirm_forget;
                 (!self.confirm_forget).then_some(Command::ForgetWifi)
             }
-            PREVIOUS => self.move_group(-1),
-            NEXT => self.move_group(1),
             result => {
                 let index = self.page * PAGE_SIZE + (result - FIRST_RESULT) as usize;
-                let item = &self.network(self.radio).entries[index];
+                let network = self.network(self.radio);
+                let item = &network.entries[index];
+                if !network.scan_allowed() || !item.connectable {
+                    return None;
+                }
                 let id = item.id.clone();
                 if item.protected {
                     self.password = Some(Password::new(id.clone(), item.name.clone()));
@@ -426,12 +538,66 @@ impl Settings {
         self.focus = DISCONNECT;
     }
 
+    fn visible_results(&self) -> &[Item] {
+        let network = self.network(self.radio);
+        if network.off || network.phase == Phase::Scanning {
+            &[]
+        } else {
+            &network.entries
+        }
+    }
+
+    fn browsable_result_count(&self) -> usize {
+        let network = self.network(self.radio);
+        if self.available
+            && (network.scan_allowed()
+                || (self.radio == Radio::Ble && network.phase == Phase::Connected))
+        {
+            self.visible_results().len()
+        } else {
+            0
+        }
+    }
+
+    fn result_index(&self, count: usize) -> Option<usize> {
+        let slot = usize::try_from(self.focus.checked_sub(FIRST_RESULT)?).ok()?;
+        (slot < PAGE_SIZE)
+            .then_some(slot + self.page * PAGE_SIZE)
+            .filter(|&index| index < count)
+    }
+
+    fn focus_result(&mut self, index: usize) {
+        self.page = index / PAGE_SIZE;
+        self.focus = FIRST_RESULT + (index % PAGE_SIZE) as i32;
+    }
+
     fn page_entries(&self) -> impl Iterator<Item = &Item> {
-        self.network(self.radio)
-            .entries
+        self.visible_results()
             .iter()
             .skip(self.page * PAGE_SIZE)
             .take(PAGE_SIZE)
+    }
+
+    fn radio_actions(&self) -> impl Iterator<Item = i32> + use<> {
+        let network = self.network(self.radio);
+        let pair_actions = self.available
+            && self.radio == Radio::Ble
+            && !network.off
+            && matches!(network.phase, Phase::Idle | Phase::Ready | Phase::Error);
+        [
+            (BACK, true),
+            (POWER, self.available),
+            (SCAN, self.available && network.scan_allowed()),
+            (PAIR, pair_actions),
+            (FORGET_PAIRINGS, pair_actions),
+            (DISCONNECT, self.available && network.disconnect_allowed()),
+            (
+                FORGET,
+                self.available && self.radio == Radio::Wifi && self.wifi_saved,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(action, available)| available.then_some(action))
     }
 
     fn actions(&self) -> Vec<i32> {
@@ -443,45 +609,23 @@ impl Settings {
                 .map(|item| item.action)
                 .collect();
         }
-        if !self.available {
-            return vec![BACK];
-        }
-        let network = self.network(self.radio);
-        let mut actions = vec![BACK, POWER];
-        if network.scan_allowed() {
-            actions.push(SCAN);
-        }
-        if network.disconnect_allowed() {
-            actions.push(DISCONNECT);
-        }
-        if self.radio == Radio::Wifi && self.wifi_saved {
-            actions.push(FORGET);
-        }
-        if self.page > 0 {
-            actions.push(PREVIOUS);
-        }
-        if network.entries.len() > (self.page + 1) * PAGE_SIZE {
-            actions.push(NEXT);
-        }
-        if network.scan_allowed() {
-            actions.extend(
-                self.page_entries()
-                    .enumerate()
-                    .filter(|(_, item)| item.connectable)
-                    .map(|(index, _)| FIRST_RESULT + index as i32),
-            );
-        }
-        actions
+        let count = self
+            .browsable_result_count()
+            .saturating_sub(self.page * PAGE_SIZE)
+            .min(PAGE_SIZE);
+        self.radio_actions()
+            .chain((0..count).map(|index| FIRST_RESULT + index as i32))
+            .collect()
     }
 
     fn fix_focus(&mut self) {
-        if !self.available {
+        if !self.available && !self.in_menu {
             self.focus = BACK;
             return;
         }
         if !self.actions().contains(&self.focus) {
             self.focus = if self.in_menu {
-                WIFI
+                self.actions().first().copied().unwrap_or(BACK)
             } else if self.network(self.radio).off {
                 POWER
             } else if self.network(self.radio).scan_allowed() {

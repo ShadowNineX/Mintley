@@ -63,9 +63,7 @@ pub(super) fn observe(report: &Report) {
             return;
         }
         Report::Status(_, phase, detail) => {
-            network.phase = *phase;
-            network.power_notice.clear();
-            network.detail.clone_from(detail);
+            network.set_status(kind, *phase, detail.clone());
         }
         _ => return,
     }
@@ -143,8 +141,8 @@ pub(in crate::os) fn common(kind: Kind, args: &[&CStr], out: &mut dyn Write) -> 
 impl Radio {
     pub(in crate::os) fn poll_console(&mut self) {
         #[cfg(not(feature = "trmnl-x"))]
-        for line in crate::drivers::reports::drain() {
-            if let Some(report) = Report::from_line(&line) {
+        for event in crate::reports::drain() {
+            if let crate::reports::Event::Radio(report) = event {
                 self.observe(&report);
             }
         }
@@ -169,8 +167,7 @@ impl Radio {
                 return;
             }
         };
-        let wire = command.encode();
-        self.command(wire[1..].trim_end().as_bytes());
+        self.command(command);
     }
 }
 

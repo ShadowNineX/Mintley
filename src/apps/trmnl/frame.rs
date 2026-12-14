@@ -1,12 +1,16 @@
 use std::io::{self, Cursor};
 
-use crate::drivers::display::{HEIGHT, WIDTH};
-use crate::os::display::Bitmap;
 use embedded_graphics::{pixelcolor::Rgb888, prelude::*};
+use mintley_api::native::display::Bitmap;
 use png::{Decoder, Limits, Transformations};
 use tinybmp::Bmp;
 
-use crate::apps::trmnl::MAX_IMAGE_BYTES;
+use crate::trmnl::MAX_IMAGE_BYTES;
+
+// Limit decoded allocation independently of the display driver. Either axis
+// may be the long edge of a rotated slide.
+const MAX_IMAGE_EDGE: u32 = 1_872;
+const MAX_IMAGE_PIXELS: u64 = 1_872 * 1_404;
 
 pub struct Frame {
     size: Size,
@@ -27,9 +31,9 @@ impl Frame {
     fn new(size: Size) -> io::Result<Self> {
         if size.width == 0
             || size.height == 0
-            || size.width > WIDTH
-            || size.height > WIDTH
-            || u64::from(size.width) * u64::from(size.height) > u64::from(WIDTH * HEIGHT)
+            || size.width > MAX_IMAGE_EDGE
+            || size.height > MAX_IMAGE_EDGE
+            || u64::from(size.width) * u64::from(size.height) > MAX_IMAGE_PIXELS
         {
             return Err(invalid_frame());
         }

@@ -1,87 +1,88 @@
-use core::fmt::{self, Display};
+use core::{
+    fmt::{self, Display},
+    num::NonZeroU64,
+};
 
 pub const MAX_MODULE_BYTES: usize = 16 * 1024;
 pub const LOAD_CHUNK_BYTES: usize = 64;
-const MAX_APP_ID_BYTES: usize = 20;
+pub const GUEST_LAUNCH_V1: &str = "MINTLEY GUEST_LAUNCH 1";
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct UserAppId {
-    bytes: [u8; MAX_APP_ID_BYTES],
-    len: u8,
+use mintley_api::native::apps::MAX_APP_ID_BYTES;
+pub use mintley_api::native::apps::{AppId, UserAppId};
+
+/// Identifies one opening of a guest within a shell session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GuestLaunch {
+    pub id: UserAppId,
+    sequence: NonZeroU64,
 }
 
-impl UserAppId {
-    pub fn parse(id: &str) -> Option<Self> {
-        if !(1..=MAX_APP_ID_BYTES).contains(&id.len())
-            || matches!(id, "focus" | "settings" | "trmnl")
-            || id.starts_with('-')
-            || id.ends_with('-')
-            || !id
-                .bytes()
-                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'-')
-        {
+impl GuestLaunch {
+    pub fn new(id: UserAppId, sequence: u64) -> Option<Self> {
+        Some(Self {
+            id,
+            sequence: NonZeroU64::new(sequence)?,
+        })
+    }
+
+    pub fn parse(token: &str) -> Option<Self> {
+        let (id, sequence) = token.split_once(' ')?;
+        Self::parse_fields(id, sequence)
+    }
+
+    fn parse_fields(id: &str, sequence: &str) -> Option<Self> {
+        if !sequence.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        let mut bytes = [0; MAX_APP_ID_BYTES];
-        bytes[..id.len()].copy_from_slice(id.as_bytes());
-        Some(Self {
-            bytes,
-            len: id.len() as u8,
-        })
-    }
-
-    pub fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap()
+        Self::new(UserAppId::parse(id)?, sequence.parse().ok()?)
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AppId {
-    FocusTimer,
-    Settings,
-    Trmnl,
-    User(UserAppId),
+impl Display for GuestLaunch {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{} {}", self.id.as_str(), self.sequence)
+    }
 }
 
-impl AppId {
-    pub const SYSTEM: [Self; 3] = [Self::FocusTimer, Self::Settings, Self::Trmnl];
+/// Unwraps the guest identifier and its serial payload.
+pub fn decode_guest_record(line: &str) -> Option<(GuestLaunch, &str)> {
+    let mut fields = line
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix("MINTLEY GUEST ")?
+        .splitn(3, ' ');
+    let launch = GuestLaunch::parse_fields(fields.next()?, fields.next()?)?;
+    Some((launch, fields.next()?))
+}
 
-    pub fn parse(id: &str) -> Option<Self> {
-        Some(match id {
-            "focus" => Self::FocusTimer,
-            "settings" => Self::Settings,
-            "trmnl" => Self::Trmnl,
-            id => Self::User(UserAppId::parse(id)?),
-        })
-    }
+/// Persist a stable app ID. The Home marker cannot collide with an app name.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct Startup(pub Option<AppId>);
 
-    pub fn id(&self) -> &str {
-        match self {
-            Self::FocusTimer => "focus",
-            Self::Settings => "settings",
-            Self::Trmnl => "trmnl",
-            Self::User(id) => id.as_str(),
+impl Startup {
+    pub fn parse(token: &str) -> Option<Self> {
+        if token == "-" {
+            Some(Self(None))
+        } else {
+            AppId::parse(token).map(|id| Self(Some(id)))
         }
     }
 
-    pub fn title(&self) -> &str {
-        match self {
-            Self::FocusTimer => "Focus timer",
-            Self::Settings => "Settings",
-            Self::Trmnl => "TRMNL",
-            Self::User(id) => id.as_str(),
-        }
+    pub fn token(&self) -> &str {
+        self.0.as_ref().map_or("-", AppId::id)
     }
+}
 
-    pub const fn is_system(self) -> bool {
-        !matches!(self, Self::User(_))
+impl crate::preferences::Record for Startup {
+    const MAX_BYTES: usize = 1 + MAX_APP_ID_BYTES;
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(1);
+        out.extend_from_slice(self.token().as_bytes());
     }
-
-    pub const fn settings_title(self) -> Option<&'static str> {
-        match self {
-            Self::Trmnl => Some("TRMNL"),
-            _ => None,
-        }
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let [1, payload @ ..] = bytes else {
+            return None;
+        };
+        Self::parse(core::str::from_utf8(payload).ok()?)
     }
 }
 
@@ -92,6 +93,7 @@ pub enum Command<'a> {
     Commit,
     Cancel,
     Run(UserAppId),
+    Launch(GuestLaunch),
     Close,
     Catalog,
     Uninstall(AppId),
@@ -108,6 +110,7 @@ pub fn decode_command(line: &str) -> Option<Command<'_>> {
         ("commit", "") => Some(Command::Commit),
         ("cancel", "") => Some(Command::Cancel),
         ("run", id) => Some(Command::Run(UserAppId::parse(id)?)),
+        ("launch", owner) => Some(Command::Launch(GuestLaunch::parse(owner)?)),
         ("close", "") => Some(Command::Close),
         ("catalog", "") => Some(Command::Catalog),
         ("uninstall", id) => Some(Command::Uninstall(AppId::parse(id)?)),
@@ -121,6 +124,7 @@ pub enum Failure {
     Trap,
     Budget,
     Memory,
+    Capacity,
     Unavailable,
     Storage,
     Transfer,
@@ -136,6 +140,7 @@ impl Failure {
             Self::Trap => "trap",
             Self::Budget => "budget",
             Self::Memory => "memory",
+            Self::Capacity => "capacity",
             Self::Unavailable => "unavailable",
             Self::Storage => "storage",
             Self::Transfer => "transfer",
@@ -151,6 +156,7 @@ impl Failure {
             "trap" => Some(Self::Trap),
             "budget" => Some(Self::Budget),
             "memory" => Some(Self::Memory),
+            "capacity" => Some(Self::Capacity),
             "unavailable" => Some(Self::Unavailable),
             "storage" => Some(Self::Storage),
             "transfer" => Some(Self::Transfer),
@@ -167,6 +173,7 @@ impl Failure {
             Self::Trap => "The app stopped after a fault",
             Self::Budget => "The app exceeded its execution limit",
             Self::Memory => "The app exceeded its memory limit",
+            Self::Capacity => "Too many apps are waiting for requests",
             Self::Unavailable => "App runtime unavailable",
             Self::Storage => "Could not access app storage",
             Self::Transfer => "App transfer incomplete or invalid",
@@ -191,6 +198,47 @@ pub enum Report {
     Result(i32),
     Fault(Failure),
     Rejected(Failure),
+}
+
+/// Feedback from a guest turn, carried separately from package management.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuestReport {
+    Running,
+    Result(i32),
+    Fault(Failure),
+    Rejected(Failure),
+    Closed,
+}
+
+impl GuestReport {
+    pub fn from_report(report: Report) -> Option<Self> {
+        Some(match report {
+            Report::Running => Self::Running,
+            Report::Result(value) => Self::Result(value),
+            Report::Fault(failure) => Self::Fault(failure),
+            Report::Rejected(failure) => Self::Rejected(failure),
+            Report::Closed => Self::Closed,
+            _ => return None,
+        })
+    }
+}
+
+impl From<GuestReport> for Report {
+    fn from(report: GuestReport) -> Self {
+        match report {
+            GuestReport::Running => Self::Running,
+            GuestReport::Result(value) => Self::Result(value),
+            GuestReport::Fault(failure) => Self::Fault(failure),
+            GuestReport::Rejected(failure) => Self::Rejected(failure),
+            GuestReport::Closed => Self::Closed,
+        }
+    }
+}
+
+impl Display for GuestReport {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Display::fmt(&Report::from(*self), out)
+    }
 }
 
 impl Display for Report {

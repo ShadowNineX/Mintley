@@ -4,22 +4,22 @@ mod suspend;
 mod touch;
 
 use super::{
-    app_runtime::{AppHost, BundledApp},
+    app_runtime::AppHost,
     services::{radio::Radio, reboot, shell, ssh},
     storage::{FlashStorage, NavigationSettings},
 };
 use crate::{
-    drivers::{battery, iqs323::Sensor, panel::Panel, reports, wifi},
-    trmnl,
+    drivers::{battery, iqs323::Sensor, panel::Panel, wifi},
+    reports, trmnl,
 };
 use mintley::{
-    apps::settings,
     os::{
         app_ui,
-        apps::{self, AppId, Command, Report},
+        apps::{self, AppId, Command, GuestReport, Report},
         background::ServiceMonitor,
         navigation::{NavigationBurst, Response},
-        power::Idle,
+        permissions::Choice,
+        power::{Idle, ServicePower, ServiceWakes},
         runtime::{Device, Event},
         session::{Effect, Session},
         status::DeviceStatus,
@@ -59,25 +59,45 @@ impl Board {
     }
 
     fn reports(&mut self, elapsed: Duration) {
-        for line in reports::drain() {
-            if let Some(report) = settings::Report::from_line(&line) {
-                self.radio.observe(&report);
-                self.session.radio(report);
-            } else if let Some(report) = apps::decode_report(&line) {
-                self.session.app(report);
-            } else if let Some(report) = mintley::apps::trmnl::wire::Report::decode(&line) {
-                self.session.trmnl(report);
-            } else if let Some(page) = app_ui::decode_page(&line) {
-                self.session.page(Box::new(page));
-            } else if let Some(toast) = app_ui::decode_toast(&line) {
-                self.session.toast(Box::new(toast), elapsed);
+        for event in reports::drain() {
+            match event {
+                reports::Event::Radio(report) => {
+                    self.radio.observe(&report);
+                    self.session.radio(report);
+                }
+                reports::Event::App(report) => self.session.app(report),
+                reports::Event::GuestReport(launch, report) => {
+                    self.session.guest_report(launch, report);
+                }
+                reports::Event::Permission(prompt) => {
+                    if !self.session.permission(prompt) {
+                        self.apps.answer(prompt.token, Choice::Back);
+                    }
+                }
+                reports::Event::DismissPermission(token) => self.session.dismiss_permission(token),
+                reports::Event::Access(summary) => {
+                    self.session.access(*summary);
+                }
+                reports::Event::GuestPage(launch, page) => self.session.guest_page(launch, page),
+                reports::Event::Toast(toast) => self.session.toast(toast, elapsed),
+                reports::Event::SshState(state) => self.session.ssh_status(state),
+                reports::Event::SshSetupDone => {
+                    self.session.dismiss_ssh_setup();
+                }
             }
         }
-        if let Some(frame) = trmnl::take_frame() {
-            self.session.trmnl_frame(frame);
+        for update in self.player.take_updates() {
+            self.session.trmnl(update);
         }
         if shell::take_apps_changed() {
+            self.apps.packages_changed();
             self.catalog();
+        }
+        // A burst of radio results can evict a queued close notification.
+        if let Some(launch) = self.session.guest_launch()
+            && self.apps.active_launch() != Some(launch)
+        {
+            self.session.guest_report(launch, GuestReport::Closed);
         }
     }
 
@@ -90,6 +110,9 @@ impl Board {
     }
 
     fn dispatch(&mut self, effect: Effect, now: u64, elapsed: Duration) -> io::Result<()> {
+        self.player.set_foreground(self.session.trmnl_foreground());
+        self.apps
+            .set_guest_foreground(self.session.guest_foreground());
         match effect {
             Effect::None | Effect::Exit => {}
             Effect::EnterFlashMode => self.flash_requested = true,
@@ -103,19 +126,78 @@ impl Board {
                     );
                 }
             }
+            Effect::SetTwelveHour(enabled) => {
+                if super::storage::TimeFormatSettings::save(enabled).is_ok() {
+                    self.session.set_twelve_hour(enabled);
+                } else {
+                    self.session.toast(
+                        Box::new(app_ui::Toast::new("Could not save time format.").unwrap()),
+                        elapsed,
+                    );
+                }
+            }
+            Effect::SetHostname(name) => {
+                if super::storage::save_hostname(name.clone()).is_ok() {
+                    self.radio.set_hostname(&name);
+                    self.session.hostname_saved(name);
+                } else {
+                    self.session.hostname_save_failed();
+                }
+            }
             Effect::Device(event) => self.event(now, event)?,
-            Effect::Radio(command) => {
-                let line = command.encode();
-                if let Some(payload) = line.trim_end().strip_prefix('!') {
-                    self.radio.command(payload.as_bytes());
+            Effect::SetSsh(enabled) => ssh::set_enabled(enabled, self.device.is_asleep()),
+            Effect::SetupSsh => {
+                if self.session.ssh_setup_visible()
+                    && let Ok(random) = ssh::password::random()
+                {
+                    let code = mintley::os::password::code(random);
+                    if ssh::password::begin(mintley::os::password::digest(code.as_bytes())) {
+                        self.session.ssh_setup(code.to_string());
+                        ssh::set_enabled(true, false);
+                    } else {
+                        self.session.ssh_status(mintley::os::ssh::State::Failed);
+                    }
+                } else {
+                    self.session.ssh_status(mintley::os::ssh::State::Failed);
                 }
             }
-            Effect::Trmnl(command) => {
-                for byte in command.bytes() {
-                    self.player.handle(byte);
+            Effect::Answer(token, choice) => self.apps.answer(token, choice),
+            Effect::InspectAccess(app) => self.apps.inspect(app),
+            Effect::StopService(token) => self.apps.stop_service(token),
+            Effect::ChangeAccess(token, permission, choice) => {
+                self.apps.change(token, permission, None, choice)
+            }
+            Effect::ChangeScopedAccess(token, permission, scope, choice) => {
+                self.apps
+                    .change(token, permission, Some(scope), Some(choice))
+            }
+            Effect::BuiltinCommand(id, command) => {
+                self.session.dispatch_builtin(id, command);
+            }
+            Effect::SetHome(layout) => {
+                if super::storage::save_home(layout).is_ok() {
+                    self.session.home_layout(layout);
+                } else {
+                    self.session.home_layout(super::storage::home_layout());
+                    self.session.toast(
+                        Box::new(app_ui::Toast::new("Could not save Home layout.").unwrap()),
+                        elapsed,
+                    );
                 }
             }
-            Effect::Run(id) => self.apps.dispatch(Command::Run(id), false),
+            Effect::SetStartup(app) => {
+                if super::storage::save_startup(apps::Startup(app)).is_ok() {
+                    self.session.startup(app);
+                } else {
+                    self.session.toast(
+                        Box::new(app_ui::Toast::new("Could not save startup app.").unwrap()),
+                        elapsed,
+                    );
+                }
+            }
+            Effect::Radio(command) => self.radio.command(command),
+            Effect::Trmnl(command) => self.player.control(command),
+            Effect::Run(launch) => self.apps.dispatch(Command::Launch(launch), false),
             Effect::Close => self.apps.dispatch(Command::Close, false),
             Effect::Remove(id) => {
                 self.apps
@@ -129,6 +211,27 @@ impl Board {
     fn update(&mut self, now: u64, elapsed: Duration) -> io::Result<()> {
         self.event(now, Event::Tick)?;
         let awake = !self.device.is_asleep();
+        ssh::password::poll_setup();
+        if !self.session.ssh_setup_visible() {
+            ssh::cancel_setup();
+        }
+        self.player.set_foreground(self.session.trmnl_foreground());
+        self.apps
+            .set_guest_foreground(self.session.guest_foreground());
+        // A display-only wake can cross a service deadline. Start association
+        // before polling, while the due job still advertises its need for Wi-Fi.
+        if awake
+            && self.standby.parked
+            && self
+                .apps
+                .wake(now)
+                .next
+                .is_some_and(|job| job.network && job.at_ms <= now)
+        {
+            self.standby.resume(&mut self.player);
+        }
+        let retaining_link = self.standby.parked || self.standby.joining();
+        self.apps.poll(!awake, !retaining_link, &mut self.radio);
         let system = self.monitor.update(
             elapsed.as_millis() as u64,
             awake,
@@ -138,39 +241,54 @@ impl Board {
         );
         super::services::radio::console::signal(system.wifi_rssi);
         self.clock.poll(elapsed, awake && system.wifi_online);
-        let retaining_link = self.standby.parked || self.standby.joining();
         if !retaining_link {
             self.player.set_system(system);
         }
+        let offset = self.clock.offset_minutes(now);
+        let mut status = DeviceStatus::at(now, offset, system.battery.percent, system.wifi_online)
+            .with_wifi_rssi(system.wifi_rssi);
+        if !mintley::os::clock::valid_time(now) {
+            status.minute = None;
+        }
+        if retaining_link || !awake {
+            self.session.timer_status(status);
+        } else {
+            self.session.status(status);
+        }
         if awake {
-            let offset = self.clock.offset_minutes(now);
-            let mut status =
-                DeviceStatus::at(now, offset, system.battery.percent, system.wifi_online)
-                    .with_wifi_rssi(system.wifi_rssi);
-            if !mintley::os::clock::valid_time(now) {
-                status.minute = None;
-            }
-            if retaining_link {
-                self.session.timer_status(status);
-            } else {
-                self.session.status(status);
-            }
             if let Some(minute) = status.minute {
                 self.apps.tick(minute);
             }
         }
+        if self.session.clock_tick(now, elapsed) && self.device.is_asleep() {
+            self.event(now, Event::ToggleSleep)?;
+        }
+        self.save_clock();
         self.reports(elapsed);
+        // A terminal report or Clock alert can change the visible owner
+        // without an input event. Release its temporary hold before standby.
+        self.player.set_foreground(self.session.trmnl_foreground());
+        self.apps
+            .set_guest_foreground(self.session.guest_foreground());
         if self.session.take_resource_request() {
             self.session.resources(super::services::resources());
         }
         Ok(())
     }
+
+    fn save_clock(&mut self) {
+        if let Some(state) = self.session.take_clock_save()
+            && super::storage::save_clock(state).is_err()
+        {
+            self.session.clock_save_failed();
+        }
+    }
 }
 
-pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
+pub fn run() -> Result<(), Box<dyn Error>> {
     let device = Device::boot(FlashStorage::open()?)?;
     println!("MINTLEY X storage layout verified");
-    let apps = AppHost::open(bundled_apps);
+    let apps = AppHost::open();
     println!(
         "MINTLEY X storage ready, {} installed apps",
         apps.installed()
@@ -187,28 +305,47 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
     let mut ui = ui::Panel::retained(move || start.elapsed())
         .map_err(|error| io::Error::other(error.to_string()))?;
     let mut setup = setup::Setup::open();
+    let mut wakes = ServiceWakes::default();
     let mut board = Board {
         device,
-        session: Session::default(),
+        session: Session::on_device("TRMNL X"),
         radio: Radio::open(),
         apps,
-        player: trmnl::App::start(),
+        player: trmnl::App::start(wakes.register()),
         monitor: ServiceMonitor::default(),
         clock: super::services::time::Clock::open(),
         standby: suspend::Standby::default(),
         flash_requested: false,
     };
     board.session.enable_flash_mode();
+    board.session.hostname_saved(super::storage::hostname());
+    board.session.ssh_status(ssh::state());
     board
         .session
         .set_navigation_hidden(NavigationSettings::hidden());
+    board
+        .session
+        .set_twelve_hour(super::storage::TimeFormatSettings::twelve_hour());
     board.catalog();
+    board.session.home_layout(super::storage::home_layout());
+    board.session.restore_clock(super::storage::clock_state());
+    board.session.startup(super::storage::startup().0);
+    let launch = board.session.boot();
+    board.dispatch(
+        launch,
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        start.elapsed(),
+    )?;
     let input = touch::Reader::start(sensor, start)?;
     let mut batch = Vec::with_capacity(32);
     let mut burst = NavigationBurst::default();
     let mut idle = Idle::default();
     idle.activity(0);
     let mut first_frame = true;
+    let mut setup_on_panel = false;
     loop {
         let elapsed = start.elapsed();
         let ms = elapsed.as_millis() as u64;
@@ -227,22 +364,45 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
             idle.activity(ms);
         }
         board.radio.poll_console();
-        if setup.poll(&mut board) {
+        if setup.poll(&mut board, &mut panel) {
             board.standby.resume(&mut board.player);
             idle.activity(ms);
+        }
+        // Refresh wall and monotonic Clock time before acting on a touch that
+        // may have woken the device after a long sleep.
+        board.update(now, elapsed)?;
+        if !board.standby.parked {
+            ui.standby(&mut panel, false)?;
         }
         for (at, gesture) in batch.drain(..) {
             let effect = board.session.gesture(gesture);
             burst.record(at, board.session.navigating());
             board.dispatch(effect, now, elapsed)?;
         }
-        board.update(now, elapsed)?;
+        // Persist edits before this turn is allowed to enter light sleep.
+        board.save_clock();
         let requested = reboot::pending();
+        // E-paper retains a frame even with panel power removed. If a batch
+        // dismissed enrollment and then put the device to sleep, the ordinary
+        // sleeping frame path would never overwrite the code.
+        if setup_on_panel && (requested.is_some() || !board.session.ssh_setup_visible()) {
+            board.session.dismiss_ssh_setup();
+            ssh::cancel_setup();
+            board.session.set_asleep(false);
+            panel.preview(false);
+            if let Some(frame) = board.session.next_frame(elapsed) {
+                ui.present_frame(&mut panel, frame)?;
+            }
+            panel.settle()?;
+            board.session.set_asleep(board.device.is_asleep());
+            setup_on_panel = false;
+        }
         if requested.is_some() || std::mem::take(&mut board.flash_requested) {
-            // Never interrupt an SSH upload or a playlist cache commit.
+            // Let app I/O, SSH uploads and playlist cache commits finish.
             if !ssh::active()
                 && !setup.shell_active()
-                && let Ok(_pause) = trmnl::WORK.try_lock()
+                && board.apps.io_idle()
+                && let Some(_pause) = wakes.try_pause()
                 && let Ok(_transfers) = wifi::TRANSFERS.try_write()
             {
                 if requested == Some(reboot::Mode::Normal) {
@@ -255,7 +415,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
                 if let Some(frame) = board.session.next_frame(elapsed) {
                     panel.preview(false);
                     ui.set_toast("");
-                    ui.present(&mut panel, Some(frame.screen), true)?;
+                    ui.present(&mut panel, Some(frame.screen), frame.update)?;
                 }
                 panel.power_down()?;
                 println!("MINTLEY X restarting into ROM download mode");
@@ -268,7 +428,7 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
                 continue;
             }
             board.session.flash_mode_feedback(false);
-            let message = "Close the USB shell, stop SSH and wait for playlist updates.";
+            let message = "Close the USB shell, stop SSH and wait for app transfers.";
             println!("MINTLEY X {message}");
             board
                 .session
@@ -288,8 +448,15 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
             continue;
         }
         panel.preview(response == Response::Preview && board.session.navigating());
+        let confirmation = board.session.requires_fresh_input();
         if let Some(frame) = board.session.next_frame(elapsed) {
+            setup_on_panel = matches!(&frame.screen, ui::Screen::SshSetup(_));
             ui.present_frame(&mut panel, frame)?;
+            if confirmation {
+                let mut reader = input.lock().unwrap();
+                reader.events.clear();
+                reader.stream.after_confirmation_draw();
+            }
             if first_frame {
                 first_frame = false;
                 println!("MINTLEY X READY");
@@ -302,55 +469,76 @@ pub fn run(bundled_apps: &[BundledApp<'_>]) -> Result<(), Box<dyn Error>> {
         }
         let explicit = board.device.is_asleep();
         if !touching
+            && !setup_on_panel
             && !ssh::active()
             && !setup.shell_active()
-            && !board.standby.joining()
-            && let Ok(work) = trmnl::WORK.try_lock()
+            && !wifi::suspend_busy()
+            && (explicit || !board.standby.joining())
+            && board.apps.io_idle()
+            && (explicit || !board.radio.pairing_active())
+            && (explicit || !board.apps.sensor_pending())
+            && let Some(paused) = wakes.try_pause()
         {
+            // The input batch can enter manual sleep after the last guest poll.
+            // Do not carry that poll's guest wake or hold into manual sleep.
+            let guests = if explicit {
+                ServicePower::default()
+            } else {
+                board.apps.wake(now)
+            };
+            let services = paused.plan(guests);
             // A display update can straddle the next scheduled network job.
-            if board.standby.parked && work.is_some_and(|job| job.network && job.at_ms <= now + 500)
+            if board.standby.parked
+                && !explicit
+                && services
+                    .next
+                    .is_some_and(|job| job.network && job.at_ms <= now.saturating_add(500))
             {
-                board.standby.resume_for_job(&mut board.player);
+                board.standby.resume(&mut board.player);
                 idle.defer(ms);
                 continue;
             }
-            if let Some(plan) = idle.plan(
+            if let Some(plan) = idle.plan_with_holds(
                 ms,
                 now,
-                board.device.next_refresh_at_ms(),
+                match (
+                    board.device.next_refresh_at_ms(),
+                    board.session.clock_deadline(),
+                ) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
                 explicit,
                 board.session.clock_visible(),
-                *work,
+                services,
             ) {
-                let mut reader = input.lock().unwrap();
-                if !reader.events.is_empty() || !reader.stream.idle() {
-                    continue;
-                }
                 let wake = board.standby.sleep(
-                    &mut reader.sensor,
+                    &input,
                     &mut panel,
+                    &mut ui,
                     &mut board.radio,
                     plan.delay_ms,
                 );
                 let woke_ms = start.elapsed().as_millis() as u64;
+                let woke = matches!(wake, Ok(Some(_)));
                 match wake {
-                    Ok(suspend::Wake::Touch) => {
-                        reader.stream.wait_for_release();
+                    Ok(None) => continue, // Activity during preparation is still queued.
+                    Ok(Some(suspend::Wake::Touch)) => {
                         idle.activity(woke_ms);
                         board.standby.resume(&mut board.player);
                     }
-                    Ok(suspend::Wake::Timer) if plan.resume_wifi => {
-                        board.standby.resume_for_job(&mut board.player);
+                    Ok(Some(suspend::Wake::Timer)) if plan.resume_wifi => {
+                        board.standby.resume(&mut board.player);
                         idle.defer(woke_ms);
                     }
-                    Ok(suspend::Wake::Timer) => {}
+                    Ok(Some(suspend::Wake::Timer)) => {}
                     Err(error) => {
                         eprintln!("Sleep deferred ({error})");
                         board.standby.resume(&mut board.player);
                         idle.defer(woke_ms);
                     }
                 }
-                if explicit {
+                if explicit && woke {
                     board.event(now, Event::ToggleSleep)?;
                 }
             }

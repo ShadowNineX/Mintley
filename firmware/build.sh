@@ -3,7 +3,10 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$here/.." && pwd)
-tools="$root/target/esp-tools"
+target="$root/target"
+output=${MINTLEY_FIRMWARE_OUTPUT:-"$target"}
+[[ "$output" == /* ]] || output="$PWD/$output"
+tools="$target/esp-tools"
 toolchain=${MINTLEY_ESP_TOOLCHAIN:-esp}
 features=()
 # esp-idf-sys resolves environment-supplied headers from its build directory.
@@ -32,34 +35,36 @@ write_if_changed() {
 
 case "${1:-}" in
     --board)
-        out="$root/target/trmnl-x"
-        mkdir -p -- "$out"
-        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/build}"
+        cache="$target/trmnl-x"
+        out="$output/trmnl-x"
+        mkdir -p -- "$cache"
+        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/build}"
         paths=$(bash "$here/tools/fetch-stock.sh" --paths)
         export MINTLEY_STOCK_DIR="${paths%%$'\n'*}" MINTLEY_FASTEPD_DIR="${paths##*$'\n'}"
         { grep -Ev '^CONFIG_(ESP_CONSOLE_UART_DEFAULT|ESP_MAIN_TASK_STACK_SIZE|SPIRAM_MALLOC_ALWAYSINTERNAL|PARTITION_TABLE_CUSTOM_FILENAME)=' \
             "$here/sdkconfig.defaults"
           cat "$here/sdkconfig.trmnl-x"
-        } | write_if_changed "$out/sdkconfig.defaults"
-        export ESP_IDF_SDKCONFIG_DEFAULTS="$out/sdkconfig.defaults"
+        } | write_if_changed "$cache/sdkconfig.defaults"
+        export ESP_IDF_SDKCONFIG_DEFAULTS="$cache/sdkconfig.defaults"
         export ESP_IDF_GLOB_MINTLEY_PARTITIONS="partitions.trmnl-x.csv"
         features=(--features trmnl-x)
         ;;
     "")
-        out="$root/target/esp32s3"
+        cache="$target/esp32s3"
+        out="$output/esp32s3"
         export ESP_IDF_SDKCONFIG_DEFAULTS="$here/sdkconfig.defaults"
         ;;
     *) echo "Usage: bash firmware/build.sh [--board]" >&2; exit 2 ;;
 esac
-mkdir -p -- "$out"
+mkdir -p -- "$cache"
 {
     configure_bindings wamr mintley_wasm.h wamr
     configure_bindings wolfssh mintley_ssh.h wolf
     configure_bindings breezybox mintley_shell.h
     if [[ ${1:-} == --board ]]; then configure_bindings fastepd mintley_fastepd.h fastepd; fi
-} | write_if_changed "$out/bindings.toml"
-export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE="$out/bindings.toml"
-build="${CARGO_TARGET_DIR:-$out}/xtensa-esp32s3-espidf/release"
+} | write_if_changed "$cache/bindings.toml"
+export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE="$cache/bindings.toml"
+build="${CARGO_TARGET_DIR:-$cache}/xtensa-esp32s3-espidf/release"
 
 if [[ -x "$tools/cargo/bin/rustup" ]]; then
     export RUSTUP_HOME="$tools/rustup" CARGO_HOME="$tools/cargo"
@@ -73,6 +78,9 @@ if [[ -x "$tools/cargo/bin/rustup" ]]; then
     fi
     if [[ -z "${IDF_PATH:-}" && -d "$tools/idf-source/components" ]]; then
         export IDF_PATH="$tools/idf-source"
+    fi
+    if [[ -z "${LIBCLANG_PATH:-}" && -f "$tools/clang-libs/esp-clang/lib/libclang.so" ]]; then
+        export LIBCLANG_PATH="$tools/clang-libs/esp-clang/lib"
     fi
     if [[ -z "${LIBCLANG_PATH:-}" && -d "$RUSTUP_HOME/toolchains/esp" ]]; then
         clang=$(find "$RUSTUP_HOME/toolchains/esp" -name libclang.so -print -quit)
@@ -93,15 +101,24 @@ fi
 bash "$here/tools/fetch-wamr.sh"
 bash "$here/tools/fetch-ssh.sh"
 bash "$here/tools/fetch-breezybox.sh"
-cd -- "$root"
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=4096 -C link-arg=--max-memory=65536 -C strip=symbols" \
-    cargo +stable build --release --locked --target wasm32-unknown-unknown \
-    --target-dir "$root/target/factory-apps" -p mintley-clock
-clock="$root/target/factory-apps/wasm32-unknown-unknown/release/clock.wasm"
-gzip -n -9 -c -- "$clock" | write_if_changed "$clock.gz"
 cd -- "$root/src/firmware"
 cargo "+$toolchain" build --release --locked "${features[@]}"
 
+# Check the actual Xtensa graph, including target-specific dependencies that
+# host tests cannot resolve without the ESP toolchain.
+graph=$(cargo "+$toolchain" tree --locked --offline --target xtensa-esp32s3-espidf \
+    --edges normal,build --prefix none "${features[@]}")
+if [[ ${1:-} == --board ]]; then
+    if ! grep -q '^mintley-shell ' <<< "$graph"; then
+        echo "The standalone X image needs the shell." >&2
+        exit 1
+    fi
+elif grep -Eq '^(mintley-shell|slint|slint-build|minifb) ' <<< "$graph"; then
+    echo "The emulator guest must leave rendering to the desktop." >&2
+    exit 1
+fi
+
+mkdir -p -- "$out"
 if [[ ${1:-} == --board ]]; then
     espflash save-image --chip esp32s3 --flash-size 16mb --flash-mode qio --flash-freq 80mhz \
         --partition-table "$here/partitions.trmnl-x.csv" "$build/mintley-esp32s3" "$out/mintley-app.bin"
@@ -111,14 +128,13 @@ if [[ ${1:-} == --board ]]; then
     exit 0
 fi
 
-mkdir -p -- "$root/target/esp32s3"
-image=$(mktemp "$root/target/esp32s3/image.XXXXXXXX")
-elf=$(mktemp "$root/target/esp32s3/elf.XXXXXXXX")
+image=$(mktemp "$out/image.XXXXXXXX")
+elf=$(mktemp "$out/elf.XXXXXXXX")
 trap 'rm -f -- "$image" "$elf"' EXIT
 espflash save-image --chip esp32s3 --flash-size 16mb --flash-mode dio --flash-freq 80mhz \
     --bootloader "$build/bootloader.bin" --partition-table "$here/partitions.csv" --merge \
     "$build/mintley-esp32s3" "$image"
 cp -- "$build/mintley-esp32s3" "$elf"
-mv -f -- "$elf" "$root/target/esp32s3/mintley.elf"
-mv -f -- "$image" "$root/target/esp32s3/mintley.bin"
+mv -f -- "$elf" "$out/mintley.elf"
+mv -f -- "$image" "$out/mintley.bin"
 gzip -n -9 -c -- "$out/mintley.bin" > "$out/mintley.bin.gz"

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 import os
 from pathlib import Path
 import socket
@@ -26,14 +27,30 @@ DEMO_PASSPHRASES = {
 PEER_NAME = b"Mintley Test Sensor"
 
 
+class ScanResponseController(Controller):
+    scan_response: bytes | None = None
+
+    def send_hci_packet(self, packet):
+        # Bumble uses the primary advertisement data for both legacy reports.
+        # Give this fixture distinct scan-response data on active discovery.
+        event = hci.HCI_LE_Advertising_Report_Event
+        if self.scan_response is not None and isinstance(packet, event) and len(packet.reports) == 1:
+            report = packet.reports[0]
+            if report.event_type == event.EventType.SCAN_RSP:
+                if self.le_scan_type == 0:
+                    return
+                packet = event([replace(report, data=self.scan_response)])
+        super().send_hci_packet(packet)
+
+
 @asynccontextmanager
-async def virtual_peer(port):
+async def virtual_peer(port, *, name_in_scan_response=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", port))
         port = sock.getsockname()[1]
         async with await open_tcp_server_transport_with_socket(sock) as transport:
             link = LocalLink()
-            guest = Controller(
+            guest = ScanResponseController(
                 "Mintley controller",
                 host_source=transport.source,
                 host_sink=transport.sink,
@@ -62,6 +79,11 @@ async def virtual_peer(port):
             advertising_data = AdvertisingData(
                 [(AdvertisingData.COMPLETE_LOCAL_NAME, PEER_NAME)]
             )
+            if name_in_scan_response:
+                guest.scan_response = bytes(advertising_data)
+                advertising_data = AdvertisingData(
+                    [(AdvertisingData.SHORTENED_LOCAL_NAME, b"Sens")]
+                )
             await device.start_advertising(
                 auto_restart=True,
                 advertising_data=bytes(advertising_data),
@@ -195,6 +217,8 @@ async def check_settings(console, connected, disconnected, profile):
         lambda fields: len(fields) == 8 and fields[6] == "1" and fields[7] == PEER_NAME.hex(),
     )
     await console.state("BLE", "ready")
+    results = [line for line in console.recent if line.startswith("MINTLEY RADIO BLE ITEM ")]
+    assert len(results) == 1, results
     await console.send(f"!bc:{ble[4]}")
     await console.state("BLE", "connected")
     await asyncio.wait_for(connected.wait(), 5)
@@ -307,7 +331,7 @@ async def run_smoke(port, connected, disconnected, profile):
 
 
 async def main(peer_port, profile):
-    async with virtual_peer(peer_port or 0) as (port, connected, disconnected):
+    async with virtual_peer(peer_port or 0, name_in_scan_response=True) as (port, connected, disconnected):
         if peer_port is not None:
             print(f"{PEER_NAME.decode()} advertising via --ble-hci tcp:127.0.0.1:{port}", flush=True)
             await asyncio.Future()

@@ -7,15 +7,15 @@ use std::{
 };
 
 use esp_idf_sys::EspError;
-use mintley::os::keyboard::{self, Action as KeyboardAction, Keyboard};
-use mintley::os::wire::Radio as Kind;
+use mintley::os::keyboard::{Action as KeyboardAction, Keyboard};
+use mintley::os::radio::{Command, Phase, Radio as Kind, Report, profile::Profile};
 
 pub(in crate::os) mod console;
 mod power;
 mod saved;
 use crate::drivers::{ble, wifi};
 use crate::os::storage::KeyboardSettings;
-use mintley::os::radio::profile::Profile;
+use crate::reports;
 
 // The longest command holds a hex-encoded SSID and password plus `wc:` and `:`.
 #[cfg(not(feature = "trmnl-x"))]
@@ -52,29 +52,67 @@ pub struct Radio {
     pending_wifi: Option<Profile>,
     station_started: bool,
     ble_started: bool,
+    parked_peer: Option<ble::Peer>,
     #[cfg(not(feature = "trmnl-x"))]
     probe_started: bool,
 }
 
-impl Radio {
-    #[cfg(feature = "trmnl-x")]
-    pub fn prepare_sleep(&mut self) -> Result<(), EspError> {
-        if self.ble_started {
-            ble::prepare_sleep()?;
-            self.ble_started = false;
+impl super::sensor::Link for Radio {
+    fn busy(&self) -> bool {
+        self.ble_started && (ble::starting() || ble::connecting())
+    }
+
+    fn restoring(&mut self, peer: [u8; 6]) -> bool {
+        let Some(saved) = self.parked_peer.filter(|p| p.address == peer) else {
+            return false;
+        };
+        if self.ble_off || !self.start_ble() {
+            return false;
         }
-        wifi::prepare_sleep()
+        if ble::starting() {
+            return true;
+        }
+        // Consume once. A failed connection must never start a retry loop,
+        // search for another peer, or switch the user's current selection.
+        self.parked_peer = None;
+        let result = ble::connect(saved.address, saved.address_type);
+        ble_result(result);
+        result == 0
+    }
+}
+
+impl Radio {
+    pub fn park_ble(&mut self) -> Result<(), EspError> {
+        if self.ble_started {
+            let peer = ble::connected_peer();
+            ble::power_off()?;
+            self.ble_started = false;
+            self.parked_peer = peer;
+            reports::status(Kind::Ble, Phase::Idle, "");
+        }
+        Ok(())
     }
 
     pub fn wifi_online(&self) -> bool {
         !self.wifi_off && wifi::online()
     }
 
+    #[cfg(feature = "trmnl-x")]
+    pub fn pairing_active(&self) -> bool {
+        self.ble_started && ble::pairing_active()
+    }
+
     pub fn open() -> Self {
         let mut service = Self::default();
+        service.set_hostname(&super::storage::hostname());
         service.load_power();
         service.restore_wifi();
         service
+    }
+
+    pub fn set_hostname(&self, name: &mintley::api::native::hostname::Hostname) {
+        wifi::set_hostname(&name.wifi());
+        ble::set_hostname(name.display());
     }
 
     #[cfg(not(feature = "trmnl-x"))]
@@ -121,48 +159,140 @@ impl Radio {
                     .map(|_| ()),
                 );
             }
-            Some(Line::Command(bytes)) if bytes.len() <= MAX_RADIO_LINE => self.command(&bytes),
+            Some(Line::Command(bytes)) if bytes.len() <= MAX_RADIO_LINE => {
+                self.serial_command(&bytes);
+            }
             _ => (),
         }
     }
 
-    pub fn command(&mut self, bytes: &[u8]) {
-        match bytes {
-            b"wf" => {
+    #[cfg(not(feature = "trmnl-x"))]
+    fn serial_command(&mut self, bytes: &[u8]) {
+        // Keep legacy emulator station credentials in the byte adapter.
+        let legacy_wifi = bytes.strip_prefix(b"wc:");
+        let command = match legacy_wifi {
+            Some(fields) if fields.splitn(2, |&byte| byte == b':').nth(1) != Some(&[]) => None,
+            _ => std::str::from_utf8(bytes)
+                .ok()
+                .and_then(Command::decode_payload),
+        };
+        if let Some(command) = command {
+            self.command(command);
+        } else if let Some(fields) = legacy_wifi {
+            if self.wifi_off {
+                self.report_power(Kind::Wifi, "");
+            } else {
+                self.connect_encoded_wifi(fields);
+            }
+        } else if bytes.starts_with(b"bc:") {
+            // Typed dispatch also clears a parked peer for invalid legacy addresses.
+            self.command(Command::Connect(Kind::Ble, String::new()));
+        } else if bytes.starts_with(b"wk:") {
+            self.command(Command::OpenKeyboard(String::new()));
+        } else if self.wifi_off && matches!(bytes.first(), Some(b'w' | b'k')) {
+            self.report_power(Kind::Wifi, "");
+        } else if self.ble_off && bytes.first() == Some(&b'b') {
+            self.report_power(Kind::Ble, "");
+        }
+    }
+
+    pub fn command(&mut self, command: Command) {
+        if matches!(
+            &command,
+            Command::Disconnect(Kind::Ble)
+                | Command::Power(Kind::Ble, false)
+                | Command::Scan(Kind::Ble)
+                | Command::Connect(Kind::Ble, _)
+        ) {
+            self.parked_peer = None;
+        }
+        let kind = command.radio();
+        let disabled = match kind {
+            Kind::Wifi => self.wifi_off,
+            Kind::Ble => self.ble_off,
+        };
+        match command {
+            Command::ForgetWifi => {
                 self.forget_wifi();
             }
-            b"wp:0" => self.set_power(Kind::Wifi, false),
-            b"wp:1" => self.set_power(Kind::Wifi, true),
-            b"bp:0" => self.set_power(Kind::Ble, false),
-            b"bp:1" => self.set_power(Kind::Ble, true),
-            [b'w' | b'k', ..] if self.wifi_off => self.report_power(Kind::Wifi, ""),
-            [b'b', ..] if self.ble_off => self.report_power(Kind::Ble, ""),
-            b"ws" if self.start_wifi() => wifi_result(wifi::scan()),
-            b"wd" if self.station_started => {
+            Command::Power(kind, enabled) => self.set_power(kind, enabled),
+            Command::StartPairing(attempt) if attempt != 0 => self.start_pairing(attempt),
+            _ if disabled => self.report_power(kind, ""),
+            Command::Scan(Kind::Wifi) if self.start_wifi() => wifi_result(wifi::scan()),
+            Command::Disconnect(Kind::Wifi) if self.station_started => {
                 self.pending_wifi = None;
                 wifi_result(wifi::disconnect());
             }
-            b"wd" => crate::report!("MINTLEY RADIO WIFI STATE idle"),
-            b"bs" if self.start_ble() => ble_result(ble::request_scan()),
-            b"bd" if self.ble_started => ble_result(ble::disconnect()),
-            b"bd" => crate::report!("MINTLEY RADIO BLE STATE idle"),
-            bytes if bytes.starts_with(b"wc:") => self.connect_encoded_wifi(&bytes[3..]),
-            bytes if bytes.starts_with(b"wk:") => self.open_wifi_keyboard(&bytes[3..]),
-            bytes if bytes.starts_with(b"k") => self.edit_wifi_keyboard(bytes),
-            bytes if bytes.starts_with(b"bc:") => self.connect_ble(&bytes[3..]),
-            _ => (),
+            Command::Disconnect(Kind::Wifi) => reports::status(Kind::Wifi, Phase::Idle, ""),
+            Command::Scan(Kind::Ble) if self.start_ble() => ble_result(ble::request_scan()),
+            Command::ForgetPairings if self.start_ble() => match ble::forget_pairings() {
+                0 => {
+                    self.parked_peer = None;
+                    // Dropping the host also clears the controller's cached peer IRKs.
+                    if ble::power_off().is_ok() {
+                        self.ble_started = false;
+                    }
+                    reports::status(Kind::Ble, Phase::Idle, "Pairings cleared");
+                }
+                _ => self.report_power(Kind::Ble, "Could not clear Bluetooth pairings."),
+            },
+            Command::Disconnect(Kind::Ble) if self.ble_started => ble_result(ble::disconnect()),
+            Command::Disconnect(Kind::Ble) => reports::status(Kind::Ble, Phase::Idle, ""),
+            Command::AnswerPairing(attempt, allow) if attempt != 0 && self.ble_started => {
+                ble::answer_pairing(attempt, allow);
+            }
+            Command::CancelPairing(attempt) if attempt != 0 && self.ble_started => {
+                ble::cancel_pairing(attempt);
+            }
+            Command::Connect(Kind::Wifi, id) => {
+                if let Some((ssid, len)) = decode_hex::<32>(id.as_bytes()) {
+                    self.connect_wifi(&ssid[..len], &[]);
+                } else {
+                    invalid_station_settings();
+                }
+            }
+            Command::Connect(Kind::Ble, id) => self.connect_ble(id.as_bytes()),
+            Command::OpenKeyboard(id) => self.open_wifi_keyboard(id.as_bytes()),
+            command @ (Command::MoveKey(_)
+            | Command::MoveRow(_)
+            | Command::ActivateKey(_)
+            | Command::SelectKey
+            | Command::TypeKey(_)
+            | Command::DeleteKey
+            | Command::CloseKeyboard) => self.edit_wifi_keyboard(command),
+            Command::Scan(_)
+            | Command::ForgetPairings
+            | Command::StartPairing(_)
+            | Command::AnswerPairing(..)
+            | Command::CancelPairing(_) => (),
         }
+    }
+
+    fn start_pairing(&mut self, attempt: u32) {
+        if self.start_ble() {
+            let result = ble::request_pairing(attempt);
+            if result == 0 {
+                return;
+            }
+            let notice = if result == esp_idf_sys::BLE_HS_EBUSY as i32 {
+                "Finish the current Bluetooth operation first."
+            } else {
+                "Could not start Bluetooth pairing."
+            };
+            self.report_power(Kind::Ble, notice);
+        }
+        reports::radio(Report::PairingEnded(attempt));
     }
 
     fn open_wifi_keyboard(&mut self, encoded_ssid: &[u8]) {
         let Some((ssid, ssid_len @ 1..=32)) = decode_hex::<32>(encoded_ssid) else {
             self.keyboard = None;
-            crate::report!("{}", keyboard::CLOSED);
-            crate::report!("MINTLEY RADIO WIFI STATE error Invalid station settings");
+            reports::radio(Report::KeyboardClosed);
+            invalid_station_settings();
             return;
         };
         let input = Keyboard::new(KeyboardSettings::load().unwrap_or_default());
-        crate::report!("{}", input.state());
+        reports::radio(Report::Keyboard(input.state()));
         self.keyboard = Some(WifiKeyboard {
             ssid,
             ssid_len,
@@ -170,44 +300,45 @@ impl Radio {
         });
     }
 
-    fn edit_wifi_keyboard(&mut self, bytes: &[u8]) {
+    fn edit_wifi_keyboard(&mut self, command: Command) {
         let Some(wifi) = self.keyboard.as_mut() else {
             return;
         };
-        let Some(action) = apply_keyboard_command(&mut wifi.input, bytes) else {
+        let Some(action) = apply_keyboard_command(&mut wifi.input, command) else {
             return;
         };
         match action {
-            KeyboardAction::Editing => crate::report!("{}", wifi.input.state()),
+            KeyboardAction::Editing => reports::radio(Report::Keyboard(wifi.input.state())),
             KeyboardAction::SelectLayout(locale) => match KeyboardSettings::save(locale) {
                 Ok(()) => {
                     wifi.input.set_locale(locale);
-                    crate::report!("{}", wifi.input.state());
+                    reports::radio(Report::Keyboard(wifi.input.state()));
                 }
                 Err(error) => {
                     eprintln!("Could not save keyboard layout ({error})");
-                    crate::report!("{}", wifi.input.state());
-                    crate::report!("MINTLEY KEYBOARD LAYOUT ERROR");
+                    reports::radio(Report::Keyboard(wifi.input.state()));
+                    reports::radio(Report::KeyboardLayoutError);
                 }
             },
             KeyboardAction::Cancel => {
                 self.keyboard = None;
-                crate::report!("{}", keyboard::CLOSED);
+                reports::radio(Report::KeyboardClosed);
             }
             KeyboardAction::Submit => {
                 let wifi = self.keyboard.take().unwrap();
-                crate::report!("{}", keyboard::SUBMITTED);
+                reports::radio(Report::KeyboardSubmitted);
                 self.connect_wifi(&wifi.ssid[..wifi.ssid_len], wifi.input.password());
             }
         }
     }
 
+    #[cfg(not(feature = "trmnl-x"))]
     fn connect_encoded_wifi(&mut self, bytes: &[u8]) {
         let mut fields = bytes.splitn(2, |&byte| byte == b':');
         let ssid = decode_hex::<32>(fields.next().unwrap_or_default());
         let password = fields.next().and_then(decode_hex::<63>);
         let (Some((ssid, ssid_len)), Some((password, password_len))) = (ssid, password) else {
-            crate::report!("MINTLEY RADIO WIFI STATE error Invalid station settings");
+            invalid_station_settings();
             return;
         };
         self.connect_wifi(&ssid[..ssid_len], &password[..password_len]);
@@ -238,13 +369,13 @@ impl Radio {
 
     fn connect_ble(&mut self, bytes: &[u8]) {
         let [address @ .., address_type] = bytes else {
-            crate::report!("MINTLEY RADIO BLE STATE error Invalid device address");
+            reports::status(Kind::Ble, Phase::Error, "Invalid device address");
             return;
         };
         let (Some((address, 6)), Some(address_type @ 0..=3)) =
             (decode_hex::<6>(address), hex_digit(*address_type))
         else {
-            crate::report!("MINTLEY RADIO BLE STATE error Invalid device address");
+            reports::status(Kind::Ble, Phase::Error, "Invalid device address");
             return;
         };
         if self.start_ble() {
@@ -263,7 +394,7 @@ impl Radio {
         // NVS is initialized before the application begins reading radio commands.
         match ble::start() {
             Ok(()) => self.ble_started = true,
-            Err(error) => crate::report!("MINTLEY RADIO BLE STATE error {error}"),
+            Err(error) => reports::status(Kind::Ble, Phase::Error, error.to_string()),
         }
         self.ble_started
     }
@@ -275,41 +406,31 @@ impl Radio {
         }
         match thread::Builder::new().stack_size(4096).spawn(|| {
             if let Err(error) = serve_wifi_probe() {
-                crate::report!("MINTLEY WIFI PROBE ERROR {error}");
+                println!("MINTLEY WIFI PROBE ERROR {error}");
             }
         }) {
             Ok(_) => self.probe_started = true,
-            Err(error) => crate::report!("MINTLEY WIFI PROBE ERROR {error}"),
+            Err(error) => println!("MINTLEY WIFI PROBE ERROR {error}"),
         }
     }
 }
 
-fn apply_keyboard_command(input: &mut Keyboard, bytes: &[u8]) -> Option<KeyboardAction> {
-    let command = std::str::from_utf8(bytes).ok()?;
+fn apply_keyboard_command(input: &mut Keyboard, command: Command) -> Option<KeyboardAction> {
     match command {
-        "ks" => return input.select(),
-        "kx" => return Some(KeyboardAction::Cancel),
-        "kd" => input.delete(),
-        _ => {
-            let (action, value) = command.split_once(':')?;
-            match action {
-                "kl" => input.move_focus(value.parse().ok()?),
-                "kr" => input.move_row(value.parse().ok()?),
-                "ka" => return input.activate(value.parse().ok()?),
-                "kt" => {
-                    let (encoded, length) = decode_hex::<4>(value.as_bytes())?;
-                    let mut characters = std::str::from_utf8(&encoded[..length]).ok()?.chars();
-                    let character = characters.next()?;
-                    if characters.next().is_some() || character.is_control() {
-                        return None;
-                    }
-                    input.type_char(character);
-                }
-                _ => return None,
-            }
-        }
+        Command::SelectKey => return input.select(),
+        Command::CloseKeyboard => return Some(KeyboardAction::Cancel),
+        Command::DeleteKey => input.delete(),
+        Command::MoveKey(delta) => input.move_focus(delta),
+        Command::MoveRow(delta) => input.move_row(delta),
+        Command::ActivateKey(index) => return input.activate(index),
+        Command::TypeKey(character) if !character.is_control() => input.type_char(character),
+        _ => return None,
     }
     Some(KeyboardAction::Editing)
+}
+
+fn invalid_station_settings() {
+    reports::status(Kind::Wifi, Phase::Error, "Invalid station settings");
 }
 
 fn decode_hex<const N: usize>(text: &[u8]) -> Option<([u8; N], usize)> {
@@ -334,20 +455,20 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 fn wifi_result(result: Result<(), EspError>) {
     if let Err(error) = result {
-        crate::report!("MINTLEY RADIO WIFI STATE error {error}");
+        reports::status(Kind::Wifi, Phase::Error, error.to_string());
     }
 }
 
 fn ble_result(status: i32) {
     if status != 0 {
-        crate::report!("MINTLEY RADIO BLE STATE error Bluetooth error {status}");
+        reports::status(Kind::Ble, Phase::Error, format!("Bluetooth error {status}"));
     }
 }
 
 #[cfg(not(feature = "trmnl-x"))]
 fn serve_wifi_probe() -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 8080))?;
-    crate::report!("MINTLEY WIFI PROBE READY");
+    println!("MINTLEY WIFI PROBE READY");
     for connection in listener.incoming() {
         let mut stream = connection?;
         let timeout = Some(Duration::from_secs(2));

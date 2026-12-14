@@ -1,11 +1,13 @@
 pub(crate) mod network;
 pub(super) mod radio;
 pub(super) mod reboot;
+pub(crate) mod sensor;
 pub(super) mod shell;
 pub(super) mod ssh;
 pub(super) mod storage;
 mod terminal;
 pub(in crate::os) mod time;
+pub(crate) mod trmnl_access;
 #[cfg(feature = "trmnl-x")]
 pub(super) mod usb_shell;
 

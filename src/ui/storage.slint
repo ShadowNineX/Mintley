@@ -1,4 +1,4 @@
-import { Ink, TouchFooter, Navigation } from "theme.slint";
+import { Ink, TouchFooter } from "theme.slint";
 
 export struct Usage {
     amount: string,
@@ -85,22 +85,104 @@ export component StorageScreen inherits Rectangle {
         label: i == 0 ? "Apps & files" : i == 1 ? "Internal RAM" : "PSRAM";
         reading: reading;
     }
-    Rectangle {
-        x: 132px;
-        visible: !Navigation.hidden;
-        y: 1251px;
-        width: parent.width - 264px;
-        height: 3px;
-        background: Ink.rule;
-    }
     TouchFooter {
-        y: 1264px;
-        height: parent.height - self.y;
+        y: parent.height - self.height;
         label-size: 39px;
         zones: [
             { label: "Back", enabled: true },
             { label: "Refresh", enabled: true },
             { label: "", enabled: false }
+        ];
+    }
+}
+
+export struct DeviceDetails {
+    system: string,
+    wifi: string,
+    ip: string,
+    bluetooth: string,
+    ssh: string,
+}
+
+export component Overview inherits Rectangle {
+    in property <DeviceDetails> details;
+    in property <int> battery;
+    in property <[Usage]> usage;
+    background: white;
+
+    Text {
+        x: 132px; y: 92px;
+        text: "Device status";
+        font-size: 63px; font-weight: 700; color: Ink.strong;
+    }
+    Text {
+        x: 855px; y: 114px; width: parent.width - 987px;
+        text: root.details.system;
+        horizontal-alignment: right; font-size: 38px; color: Ink.secondary;
+    }
+    Rectangle { x: 132px; y: 198px; width: parent.width - 264px; height: 3px; background: Ink.rule; }
+    Text {
+        x: 132px; y: 282px;
+        text: "Battery";
+        font-size: 44px; font-weight: 700; color: Ink.strong;
+    }
+    Text {
+        x: 120px; y: 342px; width: 646px; height: 248px;
+        text: root.battery >= 0 ? root.battery + "%" : "Unavailable";
+        font-size: root.battery >= 0 ? 216px : 72px; font-weight: 700; color: Ink.strong;
+        vertical-alignment: center;
+    }
+    Rectangle { x: 791px; y: 266px; height: 349px; width: 3px; background: Ink.rule; }
+    for item[i] in [
+        {label: "Wi-Fi", value: root.details.wifi},
+        {label: "IP address", value: root.details.ip},
+        {label: "Bluetooth LE", value: root.details.bluetooth},
+        {label: "Remote shell (SSH)", value: root.details.ssh}
+    ] : Rectangle {
+        x: 865px; y: 253px + i * 92px; width: parent.width - 997px; height: 92px;
+        Text {
+            x: 0px; y: 0px; width: parent.width * 0.47; height: parent.height;
+            text: item.label; font-size: 43px; font-weight: 700; color: Ink.strong;
+            vertical-alignment: center;
+        }
+        Text {
+            x: parent.width * 0.48; width: parent.width - self.x; height: parent.height;
+            text: item.value; font-size: 40px; color: Ink.secondary;
+            vertical-alignment: center; horizontal-alignment: right; overflow: elide;
+        }
+    }
+    Rectangle { x: 132px; y: 675px; width: parent.width - 264px; height: 3px; background: Ink.rule; }
+    for reading[i] in root.usage : Rectangle {
+        x: 132px; y: 732px + i * 160px; width: parent.width - 264px; height: 145px;
+        Text {
+            x: 0px; y: 0px;
+            text: i == 0 ? "Apps & files" : i == 1 ? "Internal RAM" : "PSRAM";
+            font-size: 44px; font-weight: 700; color: Ink.strong;
+        }
+        Text {
+            x: 0px; y: 0px; width: parent.width; text: reading.amount;
+            horizontal-alignment: right; font-size: 40px; color: Ink.secondary;
+        }
+        if reading.percent != "" : Rectangle {
+            y: 80px; width: parent.width; height: 20px;
+            // A shrinking bar can erase to white in every drive lane.
+            background: white;
+            border-width: 2px;
+            border-color: Ink.rule;
+            if reading.fraction > 0 : Rectangle {
+                x: 2px; y: 2px;
+                width: max(2px, (parent.width - 4px) * reading.fraction);
+                height: parent.height - 4px; background: Ink.strong;
+            }
+        }
+    }
+    TouchFooter {
+        y: parent.height - self.height;
+        label-size: 39px;
+        zones: [
+            { label: "Home", enabled: true },
+            { label: "Refresh", enabled: true },
+            { label: "Settings", enabled: true }
         ];
     }
 }
