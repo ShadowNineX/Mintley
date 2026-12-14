@@ -1,6 +1,6 @@
 # Mintley filesystem
 
-The [USB shell](hardware.md#windows-usb-shell), [SSH shell and SFTP](../README.md#sideloading-and-ssh) start in `/home`. They share the same files on the ESP's wear-leveled FAT partition. The simulator saves the volume alongside its emulated NVS on normal exit.
+The [USB shell](hardware.md#windows-usb-shell), [SSH shell and SFTP](using-mintley.md#sideloading-and-ssh) start in `/home`. They share the same files on the ESP's wear-leveled FAT partition. The simulator saves the volume alongside its emulated NVS on normal exit.
 
 | Path | Contents |
 | --- | --- |

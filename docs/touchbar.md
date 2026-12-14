@@ -36,7 +36,7 @@ L, C, and R stand for Left, Center, and Right. Fast swipes across boundaries ret
 
 ## Taps and holds
 
-Hold center to leave a Clock tool, then hold center on its tabs to return to the launcher. In 12-hour mode, advance past minutes with center, tap left for AM or right for PM, then center to save. Daily alarms flash every five seconds. Finished timers flash once. While the alert is visible, tap left to snooze for five minutes or right to dismiss. See [Clock](../README.md#clock) for presets and alarm controls.
+Hold center to leave a Clock tool, then hold center on its tabs to return to the launcher. In 12-hour mode, advance past minutes with center, tap left for AM or right for PM, then center to save. Daily alarms flash every five seconds. Finished timers flash once. While the alert is visible, tap left to snooze for five minutes or right to dismiss. See [Clock](using-mintley.md#clock) for presets and alarm controls.
 
 Tap and release. On Home, in Apps and in Settings, each side release moves one step immediately, including rapid repeats. The Wi-Fi keyboard ignores center taps and double taps. For actions that distinguish double taps, a second touch must begin in the same zone within 300 ms of the first release to make a double-tap. Every ordered pair across different zones (L → C, C → L, L → R, R → L, C → R, R → C) gives two separate taps. Tapping all three zones in any order gives three separate taps. Hold a stationary contact for at least 600 ms to register a hold.
 

@@ -6,7 +6,7 @@ Mintley has two ESP32-S3 builds. The simulator expects a host for input, time an
 
 ## Build without touching the device
 
-Use the [Linux or WSL toolchain](../README.md#esp32-s3-emulator) from the project root. Keep separate Cargo target directories for the two configurations if you override `CARGO_TARGET_DIR`.
+Use the [Linux or WSL toolchain](../README.md#build-from-source) from the project root. Keep separate Cargo target directories for the two configurations if you override `CARGO_TARGET_DIR`. For a prebuilt bundle, see [Download firmware](../README.md#download-firmware).
 
 ```bash
 bash firmware/build.sh --board
@@ -78,26 +78,44 @@ Only one client can open COM3. Close other monitors on access errors. If the dev
 
 ## Updating Mintley or restoring stock
 
-The first installation on this X replaced both stock OTA slots and stock files. Its complete original 16 MiB image was verified against the device and saved **before** installation. [The backup tool](../firmware/tools/stock_backup.py) binds the image to the chip, verifies its SHA-256 and encrypts it with Windows DPAPI for the current Windows user. Keep the private `recovery/trmnl-x-*.dpapi` file and a separate protected copy. Keep access to that Windows profile. The file is ignored by Git and lives outside `target`. Running the backup tool on Mintley cannot recreate the original stock contents.
+Set up the [Windows flash tools](../README.md#flash-the-x) first. Use the actual COM port in `$port` and close anything else that is using it. For install and update, put the board’s `mintley-app.bin` and `partition-table.bin` in `target/trmnl-x/`.
 
-1. At the shell, enter `reboot bootloader` and release the port with Ctrl+]. Alternatively, choose **Settings → System → Enter flash mode → Restart**, or send `~flash-mode` at the raw console after exiting the shell. If the ROM does not respond, use the [X dock gesture](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode) with USB connected. Hover the flat side toward the back from bottom left to center over 2–3 seconds, then reseat it on the pins.
-2. Run the desired dry run below. The [tool](../firmware/tools/device_flash.py) checks the MCU, flash size, protection state, backup identity and original bootloader. When more than one backup exists, specify the matching file with `--backup`. The dry run connects to the ROM and loads a RAM stub without writing flash.
-3. For an update, use the second line only after the first succeeds. Keep the cable connected until readback verifies and the X restarts. The e-paper instructions stay static while the ROM owns the device. Live transfer progress appears in the PC terminal.
+In Mintley, choose **Settings → System → Enter flash mode → Restart**, or enter `reboot bootloader` in the USB shell and release the port with Ctrl+]. At the raw USB console, `~flash-mode` does the same. On stock firmware or if the ROM does not respond, follow the [X dock gesture](https://help.trmnl.com/en/articles/11936721-put-your-trmnl-in-flashing-mode). Connect a USB data cable, hover the flat side of the dock from bottom left to center over two to three seconds, then reseat it on the pins. Transfer progress appears in the PC terminal while the display holds its last image.
 
-```powershell
-& $python -B firmware/tools/device_flash.py update --port COM3 --usb-reset
-& $python -B firmware/tools/device_flash.py update --port COM3 --usb-reset --apply
-```
+Use the dry run for the operation you want. It loads a RAM stub to check the MCU, flash size, protection state, backup identity and original bootloader. Run the corresponding `--apply` command only after the dry run succeeds. Keep USB connected until the tool verifies readback and restarts the X. If more than one recovery file exists, add `--backup` with the path to the original backup for this exact device to both commands. [Mintley flash tool](../firmware/tools/device_flash.py)
 
-An update checks the installed partition table and writes only the application at `0x10000`. Before rebooting, it verifies the application readback and compares bootloader-calculated checksums of the regions before and after the entire slot. This includes settings and the 9 MiB filesystem. The tool does not log the data or these checksums. If power fails during a write, re-enter the ROM and repeat the verified update. The layout has a single app slot.
+### First installation
 
-For a **stock restore dry run** use the following command separately.
+Make the backup with the original stock firmware still installed and the X in flash mode. The backup tool reads all 16 MiB, checks the bytes against the device and encrypts the backup with Windows DPAPI for the current Windows user. Retain the private `recovery/trmnl-x-*.dpapi` file, a separate protected copy and access to that Windows profile. A backup taken after installing Mintley captures Mintley’s flash contents. [Backup tool](../firmware/tools/stock_backup.py)
 
 ```powershell
-& $python -B firmware/tools/device_flash.py restore --port COM3 --usb-reset
+& $python -B firmware/tools/stock_backup.py --port $port
+& $python -B firmware/tools/device_flash.py install --port $port
+& $python -B firmware/tools/device_flash.py install --port $port --apply
 ```
 
-Append `--apply` only to deliberately replace Mintley, its settings and files with the backed-up state. Restore writes the stock data and firmware first, the table at `0x8000` last, then checks the entire 16 MiB against the original. The round trip is tested on synthetic flash. A physical rollback has not been performed. See also [TRMNL's manual recovery guide](https://help.trmnl.com/en/articles/10271569-manually-flash-firmware).
+The first install compares the complete stock backup against the connected X, erases the stock settings and file regions, then writes the app and Mintley’s partition table. It retains and verifies the original bootloader. If the stock flash changed after the backup, make a new backup with stock still installed before applying the install.
+
+### Update an existing Mintley installation
+
+```powershell
+& $python -B firmware/tools/device_flash.py update --port $port
+& $python -B firmware/tools/device_flash.py update --port $port --apply
+```
+
+An update verifies the installed layout and writes only the app slot at `0x10000`. Readback covers the app, and checksums outside the slot cover settings and the 9 MiB filesystem. The layout has a single app slot. If an update is interrupted, re-enter flash mode and repeat the verified update.
+
+### Restore the original stock firmware
+
+With the same Windows user that created the backup, enter flash mode and use your actual original backup path.
+
+```powershell
+$backup = '.\recovery\trmnl-x-YYYYMMDDTHHMMSSZ.dpapi'
+& $python -B firmware/tools/device_flash.py restore --port $port --backup $backup
+& $python -B firmware/tools/device_flash.py restore --port $port --backup $backup --apply
+```
+
+Restore replaces Mintley’s firmware, settings and files with the backed-up contents. It writes the stock data and firmware first, writes the stock partition table last and verifies the entire 16 MiB against the backup before restarting. The round trip is covered by synthetic flash tests. Physical rollback still needs verification. If the original backup is unavailable, use TRMNL’s own recovery process for your exact X model. [TRMNL manual recovery guide](https://help.trmnl.com/en/articles/10271569-manually-flash-firmware)
 
 ## Evidence and recovery checklist
 
